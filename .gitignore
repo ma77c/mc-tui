@@ -3,3 +3,10 @@ dist/
 src-tauri/target/
 *.log
 .DS_Store
+
+# User-specific config and secrets: never commit
+.env
+.env.*
+!.env.example
+*.local.*
+config.local/
