@@ -1,60 +1,189 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
 import TerminalPane from "./components/TerminalPane";
-import { type Pane } from "./types";
+import { newId } from "./ids";
+import { type Pane, type PaneKind, type SavedState, type TodoItem } from "./types";
 
-let paneCounter = 0;
-function createPane(type: "claude" | "shell"): Pane {
-  paneCounter++;
+const DEFAULT_FONT_SIZE = 13;
+const MIN_FONT_SIZE = 8;
+const MAX_FONT_SIZE = 32;
+
+type Direction = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
+
+function makePane(type: PaneKind, existing: Pane[]): Pane {
+  const label = type === "claude" ? "Claude" : "Shell";
+  const used = existing
+    .filter((p) => p.type === type)
+    .map((p) => Number(p.title.match(/(\d+)$/)?.[1] ?? 0));
   return {
-    id: `pane-${paneCounter}`,
+    id: newId(),
     type,
-    title: type === "claude" ? `Claude ${paneCounter}` : `Shell ${paneCounter}`,
+    title: `${label} ${Math.max(0, ...used) + 1}`,
+    sessionId: type === "claude" ? newId() : undefined,
   };
 }
 
-export default function App() {
-  const [panes, setPanes] = useState<Pane[]>([createPane("claude")]);
-  const [activePane, setActivePane] = useState(panes[0].id);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+function restore(saved: unknown): SavedState | null {
+  const s = saved as Partial<SavedState> | null;
+  if (!s || s.version !== 1 || !Array.isArray(s.panes)) return null;
+  const panes = s.panes.filter(
+    (p): p is Pane => typeof p?.id === "string" && (p.type === "claude" || p.type === "shell"),
+  );
+  if (panes.length === 0) return null;
+  return {
+    version: 1,
+    panes,
+    activePaneId: panes.some((p) => p.id === s.activePaneId) ? s.activePaneId! : panes[0].id,
+    sidebarOpen: s.sidebarOpen === true,
+    todos: Array.isArray(s.todos) ? s.todos : [],
+    fontSize: clampFont(typeof s.fontSize === "number" ? s.fontSize : DEFAULT_FONT_SIZE),
+  };
+}
 
-  const addPane = useCallback((type: "claude" | "shell") => {
-    const pane = createPane(type);
+function clampFont(size: number) {
+  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size));
+}
+
+function gridColumns(count: number) {
+  return count <= 1 ? 1 : 2;
+}
+
+/** Index of the pane next to `index` in the grid, or null at an edge. */
+function neighbor(index: number, count: number, direction: Direction): number | null {
+  const cols = gridColumns(count);
+  const row = Math.floor(index / cols);
+  const col = index % cols;
+  const lastRow = Math.floor((count - 1) / cols);
+  switch (direction) {
+    case "ArrowLeft":
+      return col > 0 ? index - 1 : null;
+    case "ArrowRight":
+      return col < cols - 1 && index + 1 < count ? index + 1 : null;
+    case "ArrowUp":
+      return row > 0 ? index - cols : null;
+    case "ArrowDown":
+      if (index + cols < count) return index + cols;
+      // A short last row: drop to its last pane rather than doing nothing.
+      return row < lastRow ? count - 1 : null;
+  }
+}
+
+export default function App() {
+  const [loaded, setLoaded] = useState(false);
+  const [panes, setPanes] = useState<Pane[]>([]);
+  const [activePaneId, setActivePaneId] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [todos, setTodos] = useState<TodoItem[]>([]);
+  const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
+
+  const panesRef = useRef(panes);
+  panesRef.current = panes;
+  const activeRef = useRef(activePaneId);
+  activeRef.current = activePaneId;
+
+  useEffect(() => {
+    invoke("load_state")
+      .catch(() => null)
+      .then((saved) => {
+        const state = restore(saved);
+        if (state) {
+          setPanes(state.panes);
+          setActivePaneId(state.activePaneId);
+          setSidebarOpen(state.sidebarOpen);
+          setTodos(state.todos);
+          setFontSize(state.fontSize);
+        } else {
+          const first = makePane("claude", []);
+          setPanes([first]);
+          setActivePaneId(first.id);
+        }
+        setLoaded(true);
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const state: SavedState = { version: 1, panes, activePaneId, sidebarOpen, todos, fontSize };
+    invoke("save_state", { state }).catch((err) => console.error("save_state failed", err));
+  }, [loaded, panes, activePaneId, sidebarOpen, todos, fontSize]);
+
+  const addPane = useCallback((type: PaneKind) => {
+    const pane = makePane(type, panesRef.current);
     setPanes((prev) => [...prev, pane]);
-    setActivePane(pane.id);
+    setActivePaneId(pane.id);
   }, []);
 
   const removePane = useCallback((id: string) => {
-    setPanes((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      if (next.length === 0) {
-        const fresh = createPane("claude");
-        setActivePane(fresh.id);
-        return [fresh];
-      }
-      if (activePane === id) {
-        setActivePane(next[next.length - 1].id);
-      }
-      return next;
-    });
-  }, [activePane]);
+    const prev = panesRef.current;
+    const index = prev.findIndex((p) => p.id === id);
+    const next = prev.filter((p) => p.id !== id);
+    if (next.length === 0) {
+      const fresh = makePane("claude", []);
+      setPanes([fresh]);
+      setActivePaneId(fresh.id);
+      return;
+    }
+    setPanes(next);
+    if (activeRef.current === id) {
+      setActivePaneId(next[Math.min(index, next.length - 1)].id);
+    }
+  }, []);
 
+  const setPaneCwd = useCallback((id: string, cwd: string) => {
+    setPanes((prev) =>
+      prev.some((p) => p.id === id && p.cwd !== cwd)
+        ? prev.map((p) => (p.id === id ? { ...p, cwd } : p))
+        : prev,
+    );
+  }, []);
+
+  // Capture phase, so app shortcuts win over the focused terminal, which would
+  // otherwise consume the keys and send them to the shell.
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key === "N") {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const handled = (() => {
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyN") {
+          addPane("claude");
+          return true;
+        }
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyT") {
+          addPane("shell");
+          return true;
+        }
+        if (e.ctrlKey && !e.altKey && (e.code === "Equal" || e.code === "NumpadAdd")) {
+          setFontSize((s) => clampFont(s + 1));
+          return true;
+        }
+        if (e.ctrlKey && !e.altKey && (e.code === "Minus" || e.code === "NumpadSubtract")) {
+          setFontSize((s) => clampFont(s - 1));
+          return true;
+        }
+        if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === "Digit0" || e.code === "Numpad0")) {
+          setFontSize(DEFAULT_FONT_SIZE);
+          return true;
+        }
+        if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key.startsWith("Arrow")) {
+          const list = panesRef.current;
+          const index = list.findIndex((p) => p.id === activeRef.current);
+          const target = index < 0 ? null : neighbor(index, list.length, e.key as Direction);
+          if (target !== null) setActivePaneId(list[target].id);
+          return true;
+        }
+        return false;
+      })();
+      if (handled) {
         e.preventDefault();
-        addPane("claude");
-      } else if (e.ctrlKey && e.shiftKey && e.key === "T") {
-        e.preventDefault();
-        addPane("shell");
+        e.stopPropagation();
       }
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [addPane]);
 
-  const gridStyle = getGridStyle(panes.length);
+  const cols = gridColumns(panes.length);
+  const rows = Math.max(1, Math.ceil(panes.length / cols));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -64,7 +193,7 @@ export default function App() {
         paneCount={panes.length}
       />
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
-        <Sidebar open={sidebarOpen} />
+        <Sidebar open={sidebarOpen} todos={todos} onChange={setTodos} />
         <div
           style={{
             flex: 1,
@@ -72,35 +201,23 @@ export default function App() {
             overflow: "hidden",
             display: "grid",
             gap: "var(--pane-gap)",
-            ...gridStyle,
+            gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+            gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
           }}
         >
-          {panes.map((pane) => (
+          {loaded && panes.map((pane) => (
             <TerminalPane
               key={pane.id}
               pane={pane}
-              isActive={pane.id === activePane}
-              onFocus={() => setActivePane(pane.id)}
+              isActive={pane.id === activePaneId}
+              fontSize={fontSize}
+              onFocus={() => setActivePaneId(pane.id)}
               onClose={() => removePane(pane.id)}
+              onSpawned={(cwd) => setPaneCwd(pane.id, cwd)}
             />
           ))}
         </div>
       </div>
     </div>
   );
-}
-
-function getGridStyle(count: number): React.CSSProperties {
-  if (count <= 1) {
-    return { gridTemplateColumns: "1fr", gridTemplateRows: "1fr" };
-  }
-  if (count === 2) {
-    return { gridTemplateColumns: "1fr 1fr", gridTemplateRows: "1fr" };
-  }
-  const cols = 2;
-  const rows = Math.ceil(count / cols);
-  return {
-    gridTemplateColumns: `repeat(${cols}, 1fr)`,
-    gridTemplateRows: `repeat(${rows}, 1fr)`,
-  };
 }

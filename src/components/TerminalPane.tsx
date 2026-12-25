@@ -9,22 +9,43 @@ import { type Pane } from "../types";
 interface TerminalPaneProps {
   pane: Pane;
   isActive: boolean;
+  fontSize: number;
   onFocus: () => void;
   onClose: () => void;
+  onSpawned: (cwd: string) => void;
 }
 
-export default function TerminalPane({ pane, isActive, onFocus, onClose }: TerminalPaneProps) {
+export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
+  const fitAddonRef = useRef<FitAddon | null>(null);
   const ptyIdRef = useRef<string | null>(null);
+  // The process is started once per pane id; these let the mount effect read the
+  // latest values without restarting the process when they change.
+  const paneRef = useRef(pane);
+  paneRef.current = pane;
+  const fontSizeRef = useRef(fontSize);
+  fontSizeRef.current = fontSize;
+  const onSpawnedRef = useRef(onSpawned);
+  onSpawnedRef.current = onSpawned;
+
+  const syncSize = () => {
+    const terminal = terminalRef.current;
+    if (!terminal) return;
+    try { fitAddonRef.current?.fit(); } catch { return; /* not laid out */ }
+    if (ptyIdRef.current) {
+      invoke("resize_pty", { id: ptyIdRef.current, cols: terminal.cols, rows: terminal.rows }).catch(() => {});
+    }
+  };
 
   useEffect(() => {
     if (!containerRef.current) return;
+    const { type, cwd, sessionId } = paneRef.current;
 
     const terminal = new Terminal({
       cursorBlink: true,
       cursorStyle: "bar",
-      fontSize: 13,
+      fontSize: fontSizeRef.current,
       fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
       theme: {
         background: "#ffffff",
@@ -55,25 +76,42 @@ export default function TerminalPane({ pane, isActive, onFocus, onClose }: Termi
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(containerRef.current);
-    setTimeout(() => fitAddon.fit(), 0);
-
     terminalRef.current = terminal;
+    fitAddonRef.current = fitAddon;
+    try { fitAddon.fit(); } catch { /* not laid out yet */ }
 
     let unlisten: (() => void) | null = null;
+    let disposed = false;
 
     const spawnPty = async () => {
       try {
-        const cols = terminal.cols;
-        const rows = terminal.rows;
-        const cmd = pane.type === "claude" ? "spawn_claude" : "spawn_shell";
-        const result: { id: string } = await invoke(cmd, { cols, rows });
+        const result: { id: string; cwd: string } = await invoke("spawn_pane", {
+          kind: type,
+          cwd: cwd ?? null,
+          sessionId: sessionId ?? null,
+          cols: terminal.cols,
+          rows: terminal.rows,
+        });
+        // The pane may have unmounted while the process was starting.
+        if (disposed) {
+          invoke("close_pty", { id: result.id }).catch(() => {});
+          return;
+        }
         ptyIdRef.current = result.id;
+        onSpawnedRef.current(result.cwd);
+        // Resizes that happened while the process was starting had no PTY to go to.
+        syncSize();
 
-        unlisten = await listen<number[]>(`pty-output-${result.id}`, (event) => {
-          if (terminal && event.payload) {
+        const stopListening = await listen<number[]>(`pty-output-${result.id}`, (event) => {
+          if (event.payload) {
             terminal.write(new Uint8Array(event.payload));
           }
         });
+        if (disposed) {
+          stopListening();
+          return;
+        }
+        unlisten = stopListening;
 
         terminal.onData(async (data) => {
           if (ptyIdRef.current) {
@@ -83,26 +121,16 @@ export default function TerminalPane({ pane, isActive, onFocus, onClose }: Termi
           }
         });
       } catch (err) {
-        terminal.writeln(`\x1b[31mFailed to start ${pane.type}: ${err}\x1b[0m`);
+        terminal.writeln(`\x1b[31mFailed to start ${type}: ${err}\x1b[0m`);
       }
     };
     spawnPty();
 
-    const resizeObserver = new ResizeObserver(() => {
-      try {
-        fitAddon.fit();
-        if (ptyIdRef.current) {
-          invoke("resize_pty", {
-            id: ptyIdRef.current,
-            cols: terminal.cols,
-            rows: terminal.rows,
-          }).catch(() => {});
-        }
-      } catch { /* not visible */ }
-    });
+    const resizeObserver = new ResizeObserver(syncSize);
     resizeObserver.observe(containerRef.current);
 
     return () => {
+      disposed = true;
       resizeObserver.disconnect();
       if (unlisten) unlisten();
       if (ptyIdRef.current) {
@@ -110,8 +138,16 @@ export default function TerminalPane({ pane, isActive, onFocus, onClose }: Termi
         ptyIdRef.current = null;
       }
       terminal.dispose();
+      terminalRef.current = null;
     };
-  }, [pane.type, pane.id]);
+  }, [pane.id]);
+
+  useEffect(() => {
+    const terminal = terminalRef.current;
+    if (!terminal || terminal.options.fontSize === fontSize) return;
+    terminal.options.fontSize = fontSize;
+    syncSize();
+  }, [fontSize]);
 
   useEffect(() => {
     if (isActive && terminalRef.current) {
@@ -120,12 +156,15 @@ export default function TerminalPane({ pane, isActive, onFocus, onClose }: Termi
   }, [isActive]);
 
   const isClaude = pane.type === "claude";
+  const dirName = pane.cwd?.split("/").filter(Boolean).pop() ?? "/";
 
   return (
     <div
       onClick={onFocus}
       style={{
         height: "100%",
+        minHeight: 0,
+        minWidth: 0,
         display: "flex",
         flexDirection: "column",
         background: "var(--bg)",
@@ -147,30 +186,41 @@ export default function TerminalPane({ pane, isActive, onFocus, onClose }: Termi
           flexShrink: 0,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
           <span style={{
             width: 8,
             height: 8,
             borderRadius: "50%",
+            flexShrink: 0,
             background: isClaude ? "var(--accent)" : "var(--success)",
           }} />
           <span style={{
             fontSize: 12,
             fontWeight: 500,
             color: isActive ? "var(--text)" : "var(--text-secondary)",
+            whiteSpace: "nowrap",
           }}>
             {pane.title}
           </span>
-          <span style={{
-            fontSize: 10,
-            color: "var(--text-placeholder)",
-            marginLeft: 4,
-          }}>
-            {isClaude ? "claude session" : "bash"}
-          </span>
+          {pane.cwd && (
+            <span
+              title={pane.cwd}
+              style={{
+                fontSize: 11,
+                color: "var(--text-placeholder)",
+                marginLeft: 4,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              {dirName}
+            </span>
+          )}
         </div>
         <button
           onClick={(e) => { e.stopPropagation(); onClose(); }}
+          aria-label="Close pane"
           style={{
             background: "none",
             border: "none",
@@ -184,7 +234,7 @@ export default function TerminalPane({ pane, isActive, onFocus, onClose }: Termi
           ×
         </button>
       </div>
-      <div ref={containerRef} style={{ flex: 1, overflow: "hidden" }} />
+      <div ref={containerRef} style={{ flex: 1, minHeight: 0, overflow: "hidden" }} />
     </div>
   );
 }

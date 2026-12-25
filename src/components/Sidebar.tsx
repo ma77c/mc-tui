@@ -1,39 +1,34 @@
 import { useState } from "react";
 import { type TodoItem } from "../types";
+import { newId } from "../ids";
 
 interface SidebarProps {
   open: boolean;
+  todos: TodoItem[];
+  onChange: (todos: TodoItem[]) => void;
 }
 
-let todoCounter = 0;
-
-export default function Sidebar({ open }: SidebarProps) {
-  const [todos, setTodos] = useState<TodoItem[]>([
-    { id: "t1", text: "Wire PTY to terminal panes", done: false },
-    { id: "t2", text: "Add session persistence", done: false },
-    { id: "t3", text: "Claude integration", done: false },
-  ]);
+export default function Sidebar({ open, todos, onChange }: SidebarProps) {
   const [input, setInput] = useState("");
+
+  if (!open) return null;
 
   const addTodo = () => {
     const text = input.trim();
     if (!text) return;
-    todoCounter++;
-    setTodos((prev) => [...prev, { id: `t-${todoCounter}`, text, done: false }]);
+    onChange([...todos, { id: newId(), text, done: false }]);
     setInput("");
   };
 
   const toggleTodo = (id: string) => {
-    setTodos((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)),
-    );
+    onChange(todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
   };
 
   const removeTodo = (id: string) => {
-    setTodos((prev) => prev.filter((t) => t.id !== id));
+    onChange(todos.filter((t) => t.id !== id));
   };
 
-  if (!open) return null;
+  const remaining = todos.filter((t) => !t.done).length;
 
   return (
     <div
@@ -48,113 +43,135 @@ export default function Sidebar({ open }: SidebarProps) {
       }}
     >
       <div style={{
-        padding: "16px 16px 12px",
-        fontWeight: 600,
-        fontSize: 12,
-        color: "var(--text-secondary)",
-        textTransform: "uppercase",
-        letterSpacing: "0.05em",
+        padding: "16px 16px 10px",
+        display: "flex",
+        alignItems: "baseline",
+        justifyContent: "space-between",
       }}>
-        Todo
+        <span style={{
+          fontWeight: 600,
+          fontSize: 12,
+          color: "var(--text-secondary)",
+          textTransform: "uppercase",
+          letterSpacing: "0.05em",
+        }}>
+          Todo
+        </span>
+        {todos.length > 0 && (
+          <span style={{ fontSize: 11, color: "var(--text-placeholder)" }}>
+            {remaining} left
+          </span>
+        )}
       </div>
 
-      <div style={{ flex: 1, overflowY: "auto", padding: "0 8px" }}>
-        {todos.map((todo) => (
-          <div
-            key={todo.id}
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 8,
-              padding: "6px 8px",
-              borderRadius: "var(--radius-sm)",
-              cursor: "pointer",
-            }}
-            onClick={() => toggleTodo(todo.id)}
-            onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; }}
-            onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
-          >
-            <div
-              style={{
-                width: 16,
-                height: 16,
-                borderRadius: 4,
-                border: todo.done ? "none" : "1.5px solid var(--border)",
-                background: todo.done ? "var(--accent)" : "transparent",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-                marginTop: 1,
-                fontSize: 10,
-                color: "#fff",
-              }}
-            >
-              {todo.done && "✓"}
-            </div>
-            <span
-              style={{
-                flex: 1,
-                fontSize: 13,
-                color: todo.done ? "var(--text-placeholder)" : "var(--text)",
-                textDecoration: todo.done ? "line-through" : "none",
-                lineHeight: "18px",
-              }}
-            >
-              {todo.text}
-            </span>
-            <button
-              onClick={(e) => { e.stopPropagation(); removeTodo(todo.id); }}
-              style={{
-                background: "none",
-                border: "none",
-                color: "var(--text-placeholder)",
-                fontSize: 14,
-                padding: "0 2px",
-                opacity: 0.5,
-                lineHeight: 1,
-              }}
-            >
-              ×
-            </button>
+      <form
+        onSubmit={(e) => { e.preventDefault(); addTodo(); }}
+        style={{ display: "flex", gap: 6, padding: "0 12px 10px" }}
+      >
+        <input
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder="New task…"
+          aria-label="New task"
+          style={{
+            flex: 1,
+            minWidth: 0,
+            padding: "6px 10px",
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-sm)",
+            fontSize: 13,
+            outline: "none",
+            background: "var(--bg-secondary)",
+            color: "var(--text)",
+          }}
+        />
+        <button
+          type="submit"
+          disabled={!input.trim()}
+          style={{
+            background: "var(--accent)",
+            color: "#fff",
+            border: "none",
+            borderRadius: "var(--radius-sm)",
+            padding: "6px 12px",
+            fontSize: 12,
+            fontWeight: 500,
+            opacity: input.trim() ? 1 : 0.5,
+          }}
+        >
+          Add
+        </button>
+      </form>
+
+      <div style={{ flex: 1, overflowY: "auto", padding: "0 8px 8px" }}>
+        {todos.length === 0 && (
+          <div style={{ padding: "8px", fontSize: 12, color: "var(--text-placeholder)" }}>
+            No tasks yet.
           </div>
+        )}
+        {todos.map((todo) => (
+          <TodoRow
+            key={todo.id}
+            todo={todo}
+            onToggle={() => toggleTodo(todo.id)}
+            onRemove={() => removeTodo(todo.id)}
+          />
         ))}
       </div>
+    </div>
+  );
+}
 
-      <div style={{ padding: "8px", borderTop: "1px solid var(--border)" }}>
-        <div style={{ display: "flex", gap: 6 }}>
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter") addTodo(); }}
-            placeholder="Add a task..."
-            style={{
-              flex: 1,
-              padding: "6px 10px",
-              border: "1px solid var(--border)",
-              borderRadius: "var(--radius-sm)",
-              fontSize: 12,
-              outline: "none",
-              background: "var(--bg-secondary)",
-              color: "var(--text)",
-            }}
-          />
-          <button
-            onClick={addTodo}
-            style={{
-              background: "var(--accent)",
-              color: "#fff",
-              border: "none",
-              borderRadius: "var(--radius-sm)",
-              padding: "6px 12px",
-              fontSize: 12,
-              fontWeight: 500,
-            }}
-          >
-            Add
-          </button>
-        </div>
-      </div>
+function TodoRow({ todo, onToggle, onRemove }: { todo: TodoItem; onToggle: () => void; onRemove: () => void }) {
+  const [hover, setHover] = useState(false);
+
+  return (
+    <div
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        display: "flex",
+        alignItems: "flex-start",
+        gap: 8,
+        padding: "6px 8px",
+        borderRadius: "var(--radius-sm)",
+        background: hover ? "var(--bg-hover)" : "transparent",
+      }}
+    >
+      <label style={{ display: "flex", alignItems: "flex-start", gap: 8, flex: 1, cursor: "pointer", minWidth: 0 }}>
+        <input
+          type="checkbox"
+          checked={todo.done}
+          onChange={onToggle}
+          style={{ width: 15, height: 15, marginTop: 2, flexShrink: 0, accentColor: "var(--accent)", cursor: "pointer" }}
+        />
+        <span
+          style={{
+            fontSize: 13,
+            lineHeight: "19px",
+            color: todo.done ? "var(--text-placeholder)" : "var(--text)",
+            textDecoration: todo.done ? "line-through" : "none",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {todo.text}
+        </span>
+      </label>
+      <button
+        onClick={onRemove}
+        aria-label={`Delete "${todo.text}"`}
+        style={{
+          background: "none",
+          border: "none",
+          color: "var(--text-secondary)",
+          fontSize: 15,
+          padding: "0 2px",
+          lineHeight: "19px",
+          visibility: hover ? "visible" : "hidden",
+        }}
+      >
+        ×
+      </button>
     </div>
   );
 }

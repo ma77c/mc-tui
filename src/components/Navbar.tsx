@@ -1,3 +1,7 @@
+import { useCallback, useState } from "react";
+import WindowControls from "./WindowControls";
+import Settings from "./Settings";
+
 interface NavbarProps {
   onToggleSidebar: () => void;
   sidebarOpen: boolean;
@@ -5,10 +9,14 @@ interface NavbarProps {
 }
 
 export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount }: NavbarProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+
   return (
     <div
       data-tauri-drag-region
       style={{
+        position: "relative",
         height: "var(--navbar-height)",
         background: "var(--bg)",
         borderBottom: "1px solid var(--border)",
@@ -47,7 +55,7 @@ export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount }: Navb
         mc-tui
       </span>
 
-      <div style={{ flex: 1 }} />
+      <div data-tauri-drag-region style={{ flex: 1, alignSelf: "stretch" }} />
 
       <div style={{
         display: "flex",
@@ -67,7 +75,30 @@ export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount }: Navb
           <span><kbd style={kbdStyle}>Ctrl+Shift+N</kbd> claude</span>
           <span><kbd style={kbdStyle}>Ctrl+Shift+T</kbd> shell</span>
         </div>
+        <button
+          onClick={() => setSettingsOpen((o) => !o)}
+          // Keep the panel's outside-click handler from closing it before this toggles.
+          onMouseDown={(e) => e.stopPropagation()}
+          title="Settings"
+          aria-label="Settings"
+          style={{
+            background: settingsOpen ? "var(--bg-hover)" : "none",
+            border: "none",
+            borderRadius: "var(--radius-sm)",
+            color: settingsOpen ? "var(--accent)" : "var(--text-secondary)",
+            padding: 4,
+            marginLeft: 4,
+            display: "flex",
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+        <WindowControls />
       </div>
+      {settingsOpen && <Settings onClose={closeSettings} />}
     </div>
   );
 }

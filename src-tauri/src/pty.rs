@@ -1,13 +1,22 @@
-use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
+use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::Write;
-use std::sync::Arc;
+use std::path::Path;
 use tauri::Emitter;
 
 pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
-    alive: Arc<std::sync::atomic::AtomicBool>,
+    child: Box<dyn Child + Send + Sync>,
+}
+
+impl Drop for PtySession {
+    // kill() sends SIGHUP, then SIGKILL if the process survives a short grace period;
+    // wait() reaps it so no zombie is left behind.
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
 }
 
 pub struct PtyManager {
@@ -23,29 +32,11 @@ impl PtyManager {
         }
     }
 
-    pub fn spawn_shell(
-        &mut self,
-        cols: u16,
-        rows: u16,
-        app_handle: tauri::AppHandle,
-    ) -> Result<String, Box<dyn std::error::Error>> {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".to_string());
-        self.spawn_command(&shell, &[], cols, rows, app_handle)
-    }
-
-    pub fn spawn_claude(
-        &mut self,
-        cols: u16,
-        rows: u16,
-        app_handle: tauri::AppHandle,
-    ) -> Result<String, Box<dyn std::error::Error>> {
-        self.spawn_command("claude", &[], cols, rows, app_handle)
-    }
-
-    fn spawn_command(
+    pub fn spawn(
         &mut self,
         program: &str,
-        args: &[&str],
+        args: &[String],
+        cwd: &Path,
         cols: u16,
         rows: u16,
         app_handle: tauri::AppHandle,
@@ -62,25 +53,22 @@ impl PtyManager {
         })?;
 
         let mut cmd = CommandBuilder::new(program);
-        for arg in args {
-            cmd.arg(arg);
-        }
+        cmd.args(args);
+        cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
 
         let child = pair.slave.spawn_command(cmd)?;
-        drop(child);
 
         let writer = pair.master.take_writer()?;
         let mut reader = pair.master.try_clone_reader()?;
 
-        let alive = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let alive_clone = alive.clone();
         let id_clone = id.clone();
 
+        // Exits on its own once the process dies and the PTY reports EOF/EIO.
         std::thread::spawn(move || {
             let mut buf = vec![0u8; 8192];
-            while alive_clone.load(std::sync::atomic::Ordering::Relaxed) {
+            loop {
                 match std::io::Read::read(&mut reader, &mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
@@ -100,7 +88,7 @@ impl PtyManager {
             PtySession {
                 master: pair.master,
                 writer,
-                alive,
+                child,
             },
         );
 
@@ -127,8 +115,13 @@ impl PtyManager {
 
     pub fn close(&mut self, id: &str) -> Result<(), Box<dyn std::error::Error>> {
         if let Some(session) = self.sessions.remove(id) {
-            session.alive.store(false, std::sync::atomic::Ordering::Relaxed);
+            // Killing can take a few hundred ms; don't hold the manager lock for it.
+            std::thread::spawn(move || drop(session));
         }
         Ok(())
+    }
+
+    pub fn close_all(&mut self) {
+        self.sessions.clear();
     }
 }

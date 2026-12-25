@@ -11,6 +11,7 @@ Built with [Tauri v2](https://tauri.app) (Rust) and React + TypeScript, with [xt
 - Live terminal panes backed by real PTYs
 - Claude Code panes and shell panes
 - Auto layout: 1 pane fills the window, 2 split side by side, 3+ flow into a two-column grid
+- Picks up where you left off: panes, Claude conversations, todos, font size, and window position are restored on restart
 - Collapsible sidebar with a todo list
 
 ## Keyboard shortcuts
@@ -19,6 +20,9 @@ Built with [Tauri v2](https://tauri.app) (Rust) and React + TypeScript, with [xt
 |---|---|
 | `Ctrl+Shift+N` | New Claude pane |
 | `Ctrl+Shift+T` | New shell pane |
+| `Alt+←` `Alt+→` `Alt+↑` `Alt+↓` | Focus the pane in that direction |
+| `Ctrl+=` / `Ctrl+-` | Larger / smaller terminal font |
+| `Ctrl+0` | Reset font size |
 
 ## Requirements
 
@@ -46,7 +50,23 @@ The first build compiles the Rust dependencies and takes a few minutes. Later bu
 
 ## Configuration
 
-mc-tui stores nothing user-specific in the repo. Shell panes use your `$SHELL`, and Claude panes use your existing Claude Code setup. Planned user settings will live in `~/.config/mc-tui/`, outside the repo.
+mc-tui stores nothing user-specific in the repo. Shell panes use your `$SHELL`, and Claude panes use your existing Claude Code setup.
+
+Settings live in `~/.config/mc-tui/config.json` (your OS's config directory on macOS and Windows). Edit it from the gear icon in the top bar, or by hand:
+
+```json
+{
+  "defaultDirectory": "~/projects"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `defaultDirectory` | Where new Claude and shell panes start. Supports `~`. Defaults to your home directory. |
+
+## Session restore
+
+Open panes, todos, and font size are saved to `~/.local/share/mc-tui/state.json` whenever they change, so closing, restarting, or a crash brings everything back. Each Claude pane is tied to its own Claude Code session and reopens with `claude --resume`. Shell panes come back as fresh shells in the same directory; their scrollback isn't kept.
 
 ## Project layout
 
