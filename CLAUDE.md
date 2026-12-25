@@ -22,7 +22,8 @@ A GUI pretending to be a TUI: a desktop agentic development environment built wi
 ## Architecture
 - `src/` — React frontend (components, styles)
 - `src-tauri/` — Rust backend (PTY management, Tauri commands)
-- Each terminal pane spawns a real PTY via `spawn_pane`; output streams to the frontend as `pty-output-<id>` Tauri events. Closing a pane or quitting kills its process.
+- Each terminal pane spawns a real PTY via `spawn_pane`. The frontend picks the PTY id and subscribes to `pty-output-<id>` and `pty-exit-<id>` before spawning. Closing a pane or quitting kills its process, and a process that exits on its own (`exit`, `/exit`) closes its pane.
+- Pane headers show the title the program sets (OSC 0/2, stored as `termTitle`), falling back to `title`, followed by a small Claude/Shell tag.
 - Claude panes get a session UUID at creation: first launch `claude --session-id <id>`, later launches `claude --resume <id>` once a transcript exists.
 - `src-tauri/src/storage.rs`: user config (`<config dir>/mc-tui/config.json`) and session state (`<data dir>/mc-tui/state.json`). `App.tsx` saves state on every change.
 - App shortcuts are handled in a capture-phase keydown listener in `App.tsx` so xterm doesn't swallow them.

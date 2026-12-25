@@ -21,18 +21,24 @@ fn is_uuid(s: &str) -> bool {
     s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
-/// Starts a pane's process. Claude panes carry a session id so a restored pane
-/// resumes its conversation; the first launch creates the session under that id.
+/// Starts a pane's process. The caller picks `pty_id` and subscribes to its
+/// `pty-output-<id>` and `pty-exit-<id>` events first, so none are missed.
+/// Claude panes carry a session id so a restored pane resumes its conversation;
+/// the first launch creates the session under that id.
 #[tauri::command]
 fn spawn_pane(
     state: State<AppState>,
     app: AppHandle,
+    pty_id: String,
     kind: String,
     cwd: Option<String>,
     session_id: Option<String>,
     cols: u16,
     rows: u16,
 ) -> Result<SpawnedPane, String> {
+    if !is_uuid(&pty_id) {
+        return Err("pty_id must be a UUID".into());
+    }
     let dir = storage::resolve_cwd(&app, cwd.as_deref());
 
     let (program, args) = match kind.as_str() {
@@ -53,7 +59,7 @@ fn spawn_pane(
 
     let mut manager = state.pty_manager.lock().map_err(|e| e.to_string())?;
     let id = manager
-        .spawn(&program, &args, &dir, cols, rows, app.clone())
+        .spawn(pty_id, &program, &args, &dir, cols, rows, app.clone())
         .map_err(|e| e.to_string())?;
     Ok(SpawnedPane {
         id,

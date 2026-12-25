@@ -4,6 +4,8 @@ export interface Pane {
   id: string;
   type: PaneKind;
   title: string;
+  /** Title the running program set (OSC 0/2 escape), shown in place of `title`. */
+  termTitle?: string;
   /** Set once the process starts; restored panes reopen here. */
   cwd?: string;
   /** Claude panes only: the Claude Code session to resume on restart. */

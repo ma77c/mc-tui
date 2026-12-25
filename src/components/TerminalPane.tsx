@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
+import { newId } from "../ids";
 import { type Pane } from "../types";
 
 interface TerminalPaneProps {
@@ -13,9 +14,16 @@ interface TerminalPaneProps {
   onFocus: () => void;
   onClose: () => void;
   onSpawned: (cwd: string) => void;
+  onTitle: (title: string | undefined) => void;
 }
 
-export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned }: TerminalPaneProps) {
+/** Tidies a title set by the program: Claude Code prefixes a spinner glyph. */
+function cleanTitle(raw: string): string | undefined {
+  const title = raw.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  return title && title !== "Claude Code" ? title : undefined;
+}
+
+export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned, onTitle }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -28,6 +36,10 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
   fontSizeRef.current = fontSize;
   const onSpawnedRef = useRef(onSpawned);
   onSpawnedRef.current = onSpawned;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onTitleRef = useRef(onTitle);
+  onTitleRef.current = onTitle;
 
   const syncSize = () => {
     const terminal = terminalRef.current;
@@ -78,14 +90,32 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
     terminal.open(containerRef.current);
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
+    terminal.onTitleChange((raw) => onTitleRef.current(cleanTitle(raw)));
     try { fitAddon.fit(); } catch { /* not laid out yet */ }
 
-    let unlisten: (() => void) | null = null;
     let disposed = false;
+    const unlisteners: (() => void)[] = [];
+    const track = (stop: () => void) => {
+      if (disposed) stop();
+      else unlisteners.push(stop);
+    };
 
     const spawnPty = async () => {
+      const ptyId = newId();
       try {
+        // Subscribe before the process starts, so early output and a quick exit
+        // aren't missed.
+        track(await listen<number[]>(`pty-output-${ptyId}`, (event) => {
+          if (event.payload) {
+            terminal.write(new Uint8Array(event.payload));
+          }
+        }));
+        // The process ended on its own (`exit`, `/exit`): close the pane.
+        track(await listen(`pty-exit-${ptyId}`, () => onCloseRef.current()));
+        if (disposed) return;
+
         const result: { id: string; cwd: string } = await invoke("spawn_pane", {
+          ptyId,
           kind: type,
           cwd: cwd ?? null,
           sessionId: sessionId ?? null,
@@ -101,17 +131,6 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
         onSpawnedRef.current(result.cwd);
         // Resizes that happened while the process was starting had no PTY to go to.
         syncSize();
-
-        const stopListening = await listen<number[]>(`pty-output-${result.id}`, (event) => {
-          if (event.payload) {
-            terminal.write(new Uint8Array(event.payload));
-          }
-        });
-        if (disposed) {
-          stopListening();
-          return;
-        }
-        unlisten = stopListening;
 
         terminal.onData(async (data) => {
           if (ptyIdRef.current) {
@@ -132,7 +151,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
     return () => {
       disposed = true;
       resizeObserver.disconnect();
-      if (unlisten) unlisten();
+      unlisteners.forEach((stop) => stop());
       if (ptyIdRef.current) {
         invoke("close_pty", { id: ptyIdRef.current }).catch(() => {});
         ptyIdRef.current = null;
@@ -156,7 +175,6 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
   }, [isActive]);
 
   const isClaude = pane.type === "claude";
-  const dirName = pane.cwd?.split("/").filter(Boolean).pop() ?? "/";
 
   return (
     <div
@@ -194,29 +212,29 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
             flexShrink: 0,
             background: isClaude ? "var(--accent)" : "var(--success)",
           }} />
-          <span style={{
-            fontSize: 12,
-            fontWeight: 500,
-            color: isActive ? "var(--text)" : "var(--text-secondary)",
-            whiteSpace: "nowrap",
-          }}>
-            {pane.title}
+          <span
+            title={pane.termTitle ?? pane.title}
+            style={{
+              fontSize: 12,
+              fontWeight: 500,
+              color: isActive ? "var(--text)" : "var(--text-secondary)",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              minWidth: 0,
+            }}
+          >
+            {pane.termTitle ?? pane.title}
           </span>
-          {pane.cwd && (
-            <span
-              title={pane.cwd}
-              style={{
-                fontSize: 11,
-                color: "var(--text-placeholder)",
-                marginLeft: 4,
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-              }}
-            >
-              {dirName}
-            </span>
-          )}
+          <span style={{
+            fontSize: 10,
+            fontWeight: 500,
+            color: "var(--text-placeholder)",
+            whiteSpace: "nowrap",
+            flexShrink: 0,
+          }}>
+            {isClaude ? "Claude" : "Shell"}
+          </span>
         </div>
         <button
           onClick={(e) => { e.stopPropagation(); onClose(); }}

@@ -21,19 +21,18 @@ impl Drop for PtySession {
 
 pub struct PtyManager {
     sessions: HashMap<String, PtySession>,
-    counter: u64,
 }
 
 impl PtyManager {
     pub fn new() -> Self {
         Self {
             sessions: HashMap::new(),
-            counter: 0,
         }
     }
 
     pub fn spawn(
         &mut self,
+        id: String,
         program: &str,
         args: &[String],
         cwd: &Path,
@@ -41,8 +40,9 @@ impl PtyManager {
         rows: u16,
         app_handle: tauri::AppHandle,
     ) -> Result<String, Box<dyn std::error::Error>> {
-        self.counter += 1;
-        let id = format!("pty-{}", self.counter);
+        if self.sessions.contains_key(&id) {
+            return Err(format!("PTY id already in use: {id}").into());
+        }
 
         let pty_system = native_pty_system();
         let pair = pty_system.openpty(PtySize {
@@ -65,7 +65,8 @@ impl PtyManager {
 
         let id_clone = id.clone();
 
-        // Exits on its own once the process dies and the PTY reports EOF/EIO.
+        // Ends once the process exits and the PTY reports EOF/EIO, then tells the
+        // frontend, which closes the pane.
         std::thread::spawn(move || {
             let mut buf = vec![0u8; 8192];
             loop {
@@ -81,6 +82,7 @@ impl PtyManager {
                     Err(_) => break,
                 }
             }
+            let _ = app_handle.emit(&format!("pty-exit-{}", id_clone), ());
         });
 
         self.sessions.insert(

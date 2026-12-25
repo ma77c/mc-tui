@@ -20,6 +20,7 @@ Built with [Tauri v2](https://tauri.app) (Rust) and React + TypeScript, with [xt
 |---|---|
 | `Ctrl+Shift+N` | New Claude pane |
 | `Ctrl+Shift+T` | New shell pane |
+| `Ctrl+Shift+W` | Close the focused pane |
 | `Alt+←` `Alt+→` `Alt+↑` `Alt+↓` | Focus the pane in that direction |
 | `Ctrl+=` / `Ctrl+-` | Larger / smaller terminal font |
 | `Ctrl+0` | Reset font size |

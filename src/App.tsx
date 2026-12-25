@@ -139,6 +139,14 @@ export default function App() {
     );
   }, []);
 
+  const setPaneTermTitle = useCallback((id: string, termTitle: string | undefined) => {
+    setPanes((prev) =>
+      prev.some((p) => p.id === id && p.termTitle !== termTitle)
+        ? prev.map((p) => (p.id === id ? { ...p, termTitle } : p))
+        : prev,
+    );
+  }, []);
+
   // Capture phase, so app shortcuts win over the focused terminal, which would
   // otherwise consume the keys and send them to the shell.
   useEffect(() => {
@@ -150,6 +158,10 @@ export default function App() {
         }
         if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyT") {
           addPane("shell");
+          return true;
+        }
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyW") {
+          if (activeRef.current) removePane(activeRef.current);
           return true;
         }
         if (e.ctrlKey && !e.altKey && (e.code === "Equal" || e.code === "NumpadAdd")) {
@@ -180,7 +192,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [addPane]);
+  }, [addPane, removePane]);
 
   const cols = gridColumns(panes.length);
   const rows = Math.max(1, Math.ceil(panes.length / cols));
@@ -214,6 +226,7 @@ export default function App() {
               onFocus={() => setActivePaneId(pane.id)}
               onClose={() => removePane(pane.id)}
               onSpawned={(cwd) => setPaneCwd(pane.id, cwd)}
+              onTitle={(title) => setPaneTermTitle(pane.id, title)}
             />
           ))}
         </div>
