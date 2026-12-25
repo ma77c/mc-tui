@@ -19,12 +19,50 @@ struct SpawnedPane {
     cwd: String,
 }
 
-/// Extra settings for Claude panes: hooks that write their input to
-/// `$MC_TUI_SESSION_FILE`, so the pane knows its live session and permission
-/// mode. SessionStart (startup, `/resume`, `/clear`) carries the session id;
-/// UserPromptSubmit and Stop also carry `permission_mode`. `--settings` adds to
-/// the user's own settings; it doesn't replace them.
-const CLAUDE_PANE_SETTINGS: &str = r#"{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"cat > \"$MC_TUI_SESSION_FILE.tmp\" && mv \"$MC_TUI_SESSION_FILE.tmp\" \"$MC_TUI_SESSION_FILE\""}]}],"UserPromptSubmit":[{"hooks":[{"type":"command","command":"cat > \"$MC_TUI_SESSION_FILE.tmp\" && mv \"$MC_TUI_SESSION_FILE.tmp\" \"$MC_TUI_SESSION_FILE\""}]}],"Stop":[{"hooks":[{"type":"command","command":"cat > \"$MC_TUI_SESSION_FILE.tmp\" && mv \"$MC_TUI_SESSION_FILE.tmp\" \"$MC_TUI_SESSION_FILE\""}]}]}}"#;
+/// Hook events whose input Claude panes report to `$MC_TUI_SESSION_FILE`.
+/// All carry the session id; UserPromptSubmit, the tool events and Stop also
+/// carry `permission_mode`; together they say whether Claude is busy, waiting
+/// for the user, or idle (see `activity_for`).
+const REPORTED_HOOK_EVENTS: [&str; 7] = [
+    "SessionStart",
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PermissionRequest",
+    "Notification",
+    "Stop",
+];
+
+/// Extra settings for Claude panes: one hook per reported event, each writing
+/// its input to `$MC_TUI_SESSION_FILE` (atomically, so the watcher never reads
+/// half a file). `--settings` adds to the user's own settings; it doesn't
+/// replace them.
+fn claude_pane_settings() -> String {
+    let hook = serde_json::json!([{ "hooks": [{
+        "type": "command",
+        "command": r#"cat > "$MC_TUI_SESSION_FILE.tmp" && mv "$MC_TUI_SESSION_FILE.tmp" "$MC_TUI_SESSION_FILE""#,
+    }]}]);
+    let hooks: serde_json::Map<String, serde_json::Value> = REPORTED_HOOK_EVENTS
+        .iter()
+        .map(|event| (event.to_string(), hook.clone()))
+        .collect();
+    serde_json::json!({ "hooks": hooks }).to_string()
+}
+
+/// What a Claude pane is doing, from the last hook event it reported. None for
+/// events that don't change it (other notifications, such as idle reminders).
+fn activity_for(event: &str, notification_type: Option<&str>) -> Option<&'static str> {
+    match event {
+        "UserPromptSubmit" | "PreToolUse" | "PostToolUse" => Some("busy"),
+        "PermissionRequest" => Some("waiting"),
+        "Notification" => match notification_type {
+            Some("permission_prompt") | Some("elicitation_dialog") => Some("waiting"),
+            _ => None,
+        },
+        "Stop" | "SessionStart" => Some("idle"),
+        _ => None,
+    }
+}
 
 /// The `--permission-mode` value that restores a mode a hook reported. Hooks
 /// call manual mode "default". Bypass mode is never restored on its own: a
@@ -46,6 +84,8 @@ fn permission_mode_arg(mode: &str) -> Option<&'static str> {
 struct PaneSession {
     session_id: String,
     permission_mode: Option<String>,
+    /// "busy", "waiting" or "idle".
+    activity: Option<String>,
 }
 
 fn is_uuid(s: &str) -> bool {
@@ -79,7 +119,9 @@ fn spawn_pane(
     let (program, args) = match kind.as_str() {
         "claude" => {
             let mut args: Vec<String> = match session_id.filter(|id| is_uuid(id)) {
-                Some(id) if storage::claude_session_exists(&app, &id) => vec!["--resume".into(), id],
+                Some(id) if storage::claude_session_exists(&app, &id) => {
+                    vec!["--resume".into(), id]
+                }
                 Some(id) => vec!["--session-id".into(), id],
                 None => vec![],
             };
@@ -87,8 +129,11 @@ fn spawn_pane(
                 args.extend(["--permission-mode".into(), mode.into()]);
             }
             let file = storage::pane_session_path(&app, &pty_id)?;
-            args.extend(["--settings".into(), CLAUDE_PANE_SETTINGS.into()]);
-            env.push(("MC_TUI_SESSION_FILE".into(), file.to_string_lossy().into_owned()));
+            args.extend(["--settings".into(), claude_pane_settings()]);
+            env.push((
+                "MC_TUI_SESSION_FILE".into(),
+                file.to_string_lossy().into_owned(),
+            ));
             session_file = Some(file);
             ("claude".to_string(), args)
         }
@@ -114,13 +159,13 @@ fn spawn_pane(
 }
 
 /// Polls a Claude pane's hook report and emits `pty-session-<id>` with the
-/// session id and permission mode whenever either changes. Stops, and removes the file, once the pane's
+/// session id, permission mode and activity whenever any of them changes. Stops, and removes the file, once the pane's
 /// PTY is closed.
 fn watch_session_file(app: AppHandle, pty_id: String, file: PathBuf) {
     std::thread::spawn(move || {
         let mut last: Option<PaneSession> = None;
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(500));
             let alive = app
                 .state::<AppState>()
                 .pty_manager
@@ -130,10 +175,19 @@ fn watch_session_file(app: AppHandle, pty_id: String, file: PathBuf) {
             if !alive {
                 break;
             }
-            if let Some((session_id, mode)) = storage::read_pane_session(&file) {
-                // SessionStart carries no mode; keep the last one seen.
-                let permission_mode = mode.or_else(|| last.as_ref().and_then(|l| l.permission_mode.clone()));
-                let current = PaneSession { session_id, permission_mode };
+            if let Some(report) = storage::read_pane_session(&file) {
+                // Not every event carries every field; keep the last one seen.
+                let permission_mode = report
+                    .permission_mode
+                    .or_else(|| last.as_ref().and_then(|l| l.permission_mode.clone()));
+                let activity = activity_for(&report.event, report.notification_type.as_deref())
+                    .map(str::to_owned)
+                    .or_else(|| last.as_ref().and_then(|l| l.activity.clone()));
+                let current = PaneSession {
+                    session_id: report.session_id,
+                    permission_mode,
+                    activity,
+                };
                 if is_uuid(&current.session_id) && last.as_ref() != Some(&current) {
                     let _ = app.emit(&format!("pty-session-{pty_id}"), &current);
                     last = Some(current);
@@ -147,7 +201,9 @@ fn watch_session_file(app: AppHandle, pty_id: String, file: PathBuf) {
 #[tauri::command]
 fn write_pty(state: State<AppState>, id: String, data: String) -> Result<(), String> {
     let mut manager = state.pty_manager.lock().map_err(|e| e.to_string())?;
-    manager.write(&id, data.as_bytes()).map_err(|e| e.to_string())
+    manager
+        .write(&id, data.as_bytes())
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -185,6 +241,7 @@ fn save_state(app: AppHandle, state: serde_json::Value) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .setup(|app| {
@@ -195,13 +252,7 @@ pub fn run() {
             pty_manager: Mutex::new(PtyManager::new()),
         })
         .invoke_handler(tauri::generate_handler![
-            spawn_pane,
-            write_pty,
-            resize_pty,
-            close_pty,
-            get_config,
-            set_config,
-            load_state,
+            spawn_pane, write_pty, resize_pty, close_pty, get_config, set_config, load_state,
             save_state,
         ])
         .build(tauri::generate_context!())
@@ -221,11 +272,23 @@ mod tests {
 
     #[test]
     fn pane_settings_are_valid_json_with_all_hooks() {
-        let value: serde_json::Value = serde_json::from_str(CLAUDE_PANE_SETTINGS).unwrap();
-        for event in ["SessionStart", "UserPromptSubmit", "Stop"] {
-            let command = value["hooks"][event][0]["hooks"][0]["command"].as_str().unwrap();
+        let value: serde_json::Value = serde_json::from_str(&claude_pane_settings()).unwrap();
+        for event in REPORTED_HOOK_EVENTS {
+            let command = value["hooks"][event][0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap();
             assert!(command.contains("$MC_TUI_SESSION_FILE"), "{event}");
         }
+    }
+
+    #[test]
+    fn hook_events_map_to_activity() {
+        assert_eq!(activity_for("UserPromptSubmit", None), Some("busy"));
+        assert_eq!(activity_for("PostToolUse", None), Some("busy"));
+        assert_eq!(activity_for("PermissionRequest", None), Some("waiting"));
+        assert_eq!(activity_for("Notification", Some("permission_prompt")), Some("waiting"));
+        assert_eq!(activity_for("Notification", Some("idle_prompt")), None);
+        assert_eq!(activity_for("Stop", None), Some("idle"));
     }
 
     #[test]

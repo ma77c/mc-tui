@@ -10,6 +10,7 @@ Built with [Tauri v2](https://tauri.app) (Rust) and React + TypeScript, with [xt
 
 - Live terminal panes backed by real PTYs
 - Claude Code panes and shell panes
+- Live status for each Claude pane: **working** (pulsing orange dot), **needs you** (red, for a permission prompt or question), and **done** (green, a turn that finished while you were looking elsewhere). The top bar counts panes working and waiting, and you get a desktop notification when a pane out of view finishes or needs you.
 - Auto layout: 1 pane fills the window, 2 split side by side, 3+ flow into a two-column grid
 - Picks up where you left off: panes, Claude conversations, todos, font size, and window position are restored on restart
 - Collapsible sidebar with a todo list

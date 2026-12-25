@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
 import { newId } from "../ids";
-import { type Pane } from "../types";
+import { type Activity, type ActivitySource, type Pane, type PaneSessionReport } from "../types";
 
 interface TerminalPaneProps {
   pane: Pane;
@@ -16,8 +16,28 @@ interface TerminalPaneProps {
   onSpawned: (cwd: string) => void;
   onTitle: (title: string | undefined) => void;
   /** Claude panes: the session and permission mode the pane is now on. */
-  onSession: (session: { sessionId: string; permissionMode?: string | null }) => void;
+  onSession: (session: PaneSessionReport) => void;
+  /** Claude panes: what Claude is doing, from hooks, its title, or an exit. */
+  onActivity: (activity: "idle" | "busy" | "waiting", source: ActivitySource) => void;
+  activity: Activity;
 }
+
+/** How long Claude's title must show idle before it overrides a stale "busy". */
+const TITLE_IDLE_MS = 2500;
+
+const ACTIVITY_LABEL: Record<Activity, string | null> = {
+  idle: null,
+  busy: "working",
+  waiting: "needs you",
+  done: "done",
+};
+
+const ACTIVITY_COLOR: Record<Activity, string> = {
+  idle: "var(--text-placeholder)",
+  busy: "var(--accent)",
+  waiting: "var(--danger)",
+  done: "var(--success-text)",
+};
 
 /** A shell that dies this soon after starting failed to start; keep it open. */
 const QUICK_EXIT_MS = 2000;
@@ -39,7 +59,7 @@ function cleanTitle(raw: string): string | undefined {
   return title && title !== "Claude Code" ? title : undefined;
 }
 
-export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned, onTitle, onSession }: TerminalPaneProps) {
+export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned, onTitle, onSession, onActivity, activity }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -58,6 +78,8 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
   onCloseRef.current = onClose;
   const onSessionRef = useRef(onSession);
   onSessionRef.current = onSession;
+  const onActivityRef = useRef(onActivity);
+  onActivityRef.current = onActivity;
   const onTitleRef = useRef(onTitle);
   onTitleRef.current = onTitle;
 
@@ -110,7 +132,17 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
     terminal.open(containerRef.current);
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
-    terminal.onTitleChange((raw) => onTitleRef.current(cleanTitle(raw)));
+    // Claude's title starts with a spinner while it works and "✳" when idle. If
+    // it stays idle, Claude isn't busy, even if no Stop hook came (Esc).
+    let titleIdleTimer: ReturnType<typeof setTimeout> | undefined;
+    terminal.onTitleChange((raw) => {
+      onTitleRef.current(cleanTitle(raw));
+      if (type !== "claude") return;
+      clearTimeout(titleIdleTimer);
+      if (raw.startsWith("✳")) {
+        titleIdleTimer = setTimeout(() => onActivityRef.current("idle", "title"), TITLE_IDLE_MS);
+      }
+    });
     try { fitAddon.fit(); } catch { /* not laid out yet */ }
 
     let disposed = false;
@@ -139,6 +171,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
 
     const stayExited = (message: string, code: number | null) => {
       exited = true;
+      if (type === "claude") onActivityRef.current("idle", "exit");
       setExit({ code });
       // The dead program may have left the cursor mid-screen, hidden, or in the
       // alternate screen: reset those and write below everything it drew.
@@ -179,9 +212,12 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
           if (ptyIdRef.current === ptyId) ptyIdRef.current = null;
           stayExited(`Exited with code ${code ?? "unknown"}.`, code);
         }));
-        own(await listen<{ sessionId: string; permissionMode?: string | null }>(
+        own(await listen<PaneSessionReport>(
           `pty-session-${ptyId}`,
-          (event) => onSessionRef.current(event.payload),
+          (event) => {
+            onSessionRef.current(event.payload);
+            if (event.payload.activity) onActivityRef.current(event.payload.activity, "hook");
+          },
         ));
         if (disposed) return;
 
@@ -217,6 +253,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
 
     return () => {
       disposed = true;
+      clearTimeout(titleIdleTimer);
       resizeObserver.disconnect();
       unlisteners.forEach((stop) => stop());
       if (ptyIdRef.current) {
@@ -242,6 +279,8 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
   }, [isActive]);
 
   const isClaude = pane.type === "claude";
+  const label = isClaude ? ACTIVITY_LABEL[activity] : null;
+  const needsYou = isClaude && activity === "waiting";
 
   return (
     <div
@@ -254,7 +293,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
         flexDirection: "column",
         background: "var(--bg)",
         borderRadius: "var(--radius)",
-        border: `1.5px solid ${isActive ? "var(--border-focus)" : "var(--border)"}`,
+        border: `1.5px solid ${needsYou ? "var(--danger)" : isActive ? "var(--border-focus)" : "var(--border)"}`,
         overflow: "hidden",
         transition: "border-color 150ms ease",
       }}
@@ -272,13 +311,16 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-          <span style={{
-            width: 8,
-            height: 8,
-            borderRadius: "50%",
-            flexShrink: 0,
-            background: isClaude ? "var(--accent)" : "var(--success)",
-          }} />
+          <span
+            className={isClaude && activity === "busy" ? "mc-pulse" : undefined}
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              flexShrink: 0,
+              background: isClaude ? ACTIVITY_COLOR[activity] : "var(--text-secondary)",
+            }}
+          />
           <span
             title={pane.termTitle ?? pane.title}
             style={{
@@ -302,6 +344,17 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
           }}>
             {isClaude ? "Claude" : "Shell"}
           </span>
+          {label && !exit && (
+            <span style={{
+              fontSize: 10,
+              fontWeight: 600,
+              color: ACTIVITY_COLOR[activity],
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}>
+              {label}
+            </span>
+          )}
           {exit && (
             <span style={{
               fontSize: 10,

@@ -1,5 +1,20 @@
 export type PaneKind = "claude" | "shell";
 
+/**
+ * What a Claude pane is doing. Not saved. "done" means a turn finished while
+ * the pane wasn't in view; it clears to "idle" when the pane is focused.
+ */
+export type Activity = "idle" | "busy" | "waiting" | "done";
+
+/** Where an activity report came from; see `reportActivity` in App.tsx. */
+export type ActivitySource = "hook" | "title" | "exit";
+
+export interface PaneSessionReport {
+  sessionId: string;
+  permissionMode?: string | null;
+  activity?: "idle" | "busy" | "waiting" | null;
+}
+
 export interface Pane {
   id: string;
   type: PaneKind;

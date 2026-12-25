@@ -11,6 +11,7 @@
   --accent-light: #fde8e0;
   --danger: #e01b24;
   --success: #33d17a;
+  --success-text: #26a269;
   --navbar-height: 44px;
   --sidebar-width: 280px;
   --pane-gap: 6px;
@@ -59,4 +60,18 @@ button {
 
 input, textarea {
   font-family: inherit;
+}
+
+/* Busy Claude pane: the status dot pulses. */
+@keyframes mc-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+.mc-pulse {
+  animation: mc-pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mc-pulse { animation: none; }
 }

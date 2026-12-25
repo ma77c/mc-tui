@@ -46,14 +46,24 @@ pub fn clear_pane_sessions(app: &AppHandle) {
     }
 }
 
-/// The session id, and the permission mode if the event carries one, from the
-/// hook input Claude last passed to a pane's hooks.
-pub fn read_pane_session(path: &Path) -> Option<(String, Option<String>)> {
+/// The parts mc-tui uses of the hook input Claude last passed to a pane's hooks.
+pub struct HookReport {
+    pub session_id: String,
+    pub event: String,
+    pub permission_mode: Option<String>,
+    pub notification_type: Option<String>,
+}
+
+pub fn read_pane_session(path: &Path) -> Option<HookReport> {
     let text = fs::read_to_string(path).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let session = value.get("session_id")?.as_str()?.to_owned();
-    let mode = value.get("permission_mode").and_then(|m| m.as_str()).map(str::to_owned);
-    Some((session, mode))
+    let field = |name: &str| value.get(name).and_then(|v| v.as_str()).map(str::to_owned);
+    Some(HookReport {
+        session_id: field("session_id")?,
+        event: field("hook_event_name").unwrap_or_default(),
+        permission_mode: field("permission_mode"),
+        notification_type: field("notification_type"),
+    })
 }
 
 pub fn load_config(app: &AppHandle) -> Config {

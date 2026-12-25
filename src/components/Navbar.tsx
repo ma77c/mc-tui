@@ -6,9 +6,11 @@ interface NavbarProps {
   onToggleSidebar: () => void;
   sidebarOpen: boolean;
   paneCount: number;
+  busyCount: number;
+  waitingCount: number;
 }
 
-export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount }: NavbarProps) {
+export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount, busyCount, waitingCount }: NavbarProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
@@ -63,6 +65,16 @@ export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount }: Navb
         gap: 8,
         WebkitAppRegion: "no-drag",
       } as React.CSSProperties}>
+        {waitingCount > 0 && (
+          <span style={{ fontSize: 11, fontWeight: 600, color: "var(--danger)" }}>
+            {waitingCount} needs you
+          </span>
+        )}
+        {busyCount > 0 && (
+          <span style={{ fontSize: 11, fontWeight: 600, color: "var(--accent)" }}>
+            {busyCount} working
+          </span>
+        )}
         <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>
           {paneCount} {paneCount === 1 ? "pane" : "panes"}
         </span>

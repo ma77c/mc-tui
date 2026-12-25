@@ -109,10 +109,7 @@ impl PtyManager {
                     Ok(0) => break,
                     Ok(n) => {
                         let data: Vec<u8> = buf[..n].to_vec();
-                        let _ = app_handle.emit(
-                            &format!("pty-output-{}", id_clone),
-                            data,
-                        );
+                        let _ = app_handle.emit(&format!("pty-output-{}", id_clone), data);
                     }
                     Err(_) => break,
                 }

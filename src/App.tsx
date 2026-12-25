@@ -4,7 +4,16 @@ import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
 import TerminalPane from "./components/TerminalPane";
 import { newId } from "./ids";
-import { type Pane, type PaneKind, type SavedState, type TodoItem } from "./types";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
+import {
+  type Activity,
+  type ActivitySource,
+  type Pane,
+  type PaneKind,
+  type PaneSessionReport,
+  type SavedState,
+  type TodoItem,
+} from "./types";
 
 const DEFAULT_FONT_SIZE = 13;
 const MIN_FONT_SIZE = 8;
@@ -42,6 +51,15 @@ function restore(saved: unknown): SavedState | null {
   };
 }
 
+/** Shows a desktop notification, asking for permission the first time. */
+async function notify(title: string, body: string) {
+  try {
+    let granted = await isPermissionGranted();
+    if (!granted) granted = (await requestPermission()) === "granted";
+    if (granted) sendNotification({ title, body });
+  } catch { /* notifications unavailable */ }
+}
+
 function clampFont(size: number) {
   return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size));
 }
@@ -77,6 +95,11 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
+
+  // Not saved: what each Claude pane is doing, by pane id.
+  const [activity, setActivity] = useState<Record<string, Activity>>({});
+  const activityRef = useRef(activity);
+  activityRef.current = activity;
 
   const panesRef = useRef(panes);
   panesRef.current = panes;
@@ -148,7 +171,7 @@ export default function App() {
   }, []);
 
   const setPaneSession = useCallback(
-    (id: string, session: { sessionId: string; permissionMode?: string | null }) => {
+    (id: string, session: PaneSessionReport) => {
       const permissionMode = session.permissionMode ?? undefined;
       setPanes((prev) =>
         prev.some(
@@ -167,6 +190,49 @@ export default function App() {
     },
     [],
   );
+
+  /**
+   * Applies an activity report. Hooks are the source of truth. Claude's title
+   * only clears a stale "busy" (a turn interrupted with Esc sends no Stop). An
+   * exit resets to idle. A turn that ends while the pane is out of view becomes
+   * "done"; "done" and "needs you" out of view also raise a notification.
+   */
+  const reportActivity = useCallback(
+    (id: string, next: "idle" | "busy" | "waiting", source: ActivitySource) => {
+      const current = activityRef.current[id] ?? "idle";
+      if (source === "title" && current !== "busy") return;
+      const inView = id === activeRef.current && document.hasFocus();
+      let value: Activity = next;
+      if (next === "idle" && source !== "exit") {
+        if (current === "done") value = "done";
+        else if ((current === "busy" || current === "waiting") && !inView) value = "done";
+      }
+      if (value === current) return;
+      activityRef.current = { ...activityRef.current, [id]: value };
+      setActivity(activityRef.current);
+
+      if (!inView && (value === "waiting" || value === "done")) {
+        const pane = panesRef.current.find((p) => p.id === id);
+        const name = pane?.termTitle ?? pane?.title ?? "Claude";
+        notify(name, value === "waiting" ? "Claude needs your input" : "Claude finished");
+      }
+    },
+    [],
+  );
+
+  // Looking at a pane clears its "done".
+  useEffect(() => {
+    const clearDone = () => {
+      const id = activeRef.current;
+      if (activityRef.current[id] === "done" && document.hasFocus()) {
+        activityRef.current = { ...activityRef.current, [id]: "idle" };
+        setActivity(activityRef.current);
+      }
+    };
+    clearDone();
+    window.addEventListener("focus", clearDone);
+    return () => window.removeEventListener("focus", clearDone);
+  }, [activePaneId]);
 
   // Capture phase, so app shortcuts win over the focused terminal, which would
   // otherwise consume the keys and send them to the shell.
@@ -224,6 +290,8 @@ export default function App() {
         onToggleSidebar={() => setSidebarOpen((o) => !o)}
         sidebarOpen={sidebarOpen}
         paneCount={panes.length}
+        busyCount={panes.filter((p) => activity[p.id] === "busy").length}
+        waitingCount={panes.filter((p) => activity[p.id] === "waiting").length}
       />
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
         <Sidebar open={sidebarOpen} todos={todos} onChange={setTodos} />
@@ -249,6 +317,8 @@ export default function App() {
               onSpawned={(cwd) => setPaneCwd(pane.id, cwd)}
               onTitle={(title) => setPaneTermTitle(pane.id, title)}
               onSession={(session) => setPaneSession(pane.id, session)}
+              onActivity={(next, source) => reportActivity(pane.id, next, source)}
+              activity={activity[pane.id] ?? "idle"}
             />
           ))}
         </div>
