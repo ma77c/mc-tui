@@ -75,3 +75,8 @@ input, textarea {
 @media (prefers-reduced-motion: reduce) {
   .mc-pulse { animation: none; }
 }
+
+.pane-header-button:hover {
+  background: var(--bg-hover) !important;
+  color: var(--text) !important;
+}

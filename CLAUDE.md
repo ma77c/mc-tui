@@ -11,7 +11,7 @@ A GUI pretending to be a TUI: a desktop agentic development environment built wi
 - **Frontend**: React + TypeScript + Vite
 - **Backend**: Rust (Tauri v2)
 - **Terminal**: xterm.js + portable-pty
-- **Layout**: CSS grid (1 pane full, 2 split, 3+ two-column rows)
+- **Layout**: CSS grid (1 pane full, 2 split, 3+ two-column rows) over the visible panes (`visiblePanes` in `App.tsx`: not minimized, or only the zoomed one). Hidden panes stay mounted with `display: none`, because unmounting a `TerminalPane` ends its process. Minimized panes are pills in `MinimizedBar`.
 
 ## Dev commands
 - `npm install` — install frontend deps

@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
+import { ACTIVITY_COLOR, ACTIVITY_LABEL, dotColor, paneName } from "../activity";
 import { newId } from "../ids";
 import { type Activity, type ActivitySource, type Pane, type PaneSessionReport } from "../types";
 
@@ -20,24 +21,45 @@ interface TerminalPaneProps {
   /** Claude panes: what Claude is doing, from hooks, its title, or an exit. */
   onActivity: (activity: "idle" | "busy" | "waiting", source: ActivitySource) => void;
   activity: Activity;
+  /** Minimized, or another pane is zoomed. The process keeps running. */
+  hidden: boolean;
+  zoomed: boolean;
+  onZoom: () => void;
+  onMinimize: () => void;
 }
+
+/** A small icon button for the pane header. */
+function HeaderButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); onClick(); }}
+      onDoubleClick={(e) => e.stopPropagation()}
+      aria-label={label}
+      title={label}
+      className="pane-header-button"
+      style={{
+        background: "none",
+        border: "none",
+        color: "var(--text-placeholder)",
+        width: 20,
+        height: 20,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: 4,
+        padding: 0,
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+const ICON = { width: 12, height: 12, viewBox: "0 0 12 12", fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
 
 /** How long Claude's title must show idle before it overrides a stale "busy". */
 const TITLE_IDLE_MS = 2500;
 
-const ACTIVITY_LABEL: Record<Activity, string | null> = {
-  idle: null,
-  busy: "working",
-  waiting: "needs you",
-  done: "done",
-};
-
-const ACTIVITY_COLOR: Record<Activity, string> = {
-  idle: "var(--text-placeholder)",
-  busy: "var(--accent)",
-  waiting: "var(--danger)",
-  done: "var(--success-text)",
-};
 
 /** A shell that dies this soon after starting failed to start; keep it open. */
 const QUICK_EXIT_MS = 2000;
@@ -59,7 +81,7 @@ function cleanTitle(raw: string): string | undefined {
   return title && title !== "Claude Code" ? title : undefined;
 }
 
-export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned, onTitle, onSession, onActivity, activity }: TerminalPaneProps) {
+export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned, onTitle, onSession, onActivity, activity, hidden, zoomed, onZoom, onMinimize }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -289,7 +311,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
         height: "100%",
         minHeight: 0,
         minWidth: 0,
-        display: "flex",
+        display: hidden ? "none" : "flex",
         flexDirection: "column",
         background: "var(--bg)",
         borderRadius: "var(--radius)",
@@ -299,6 +321,8 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
       }}
     >
       <div
+        onDoubleClick={onZoom}
+        title="Double-click to zoom"
         style={{
           height: 32,
           display: "flex",
@@ -318,11 +342,11 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
               height: 8,
               borderRadius: "50%",
               flexShrink: 0,
-              background: isClaude ? ACTIVITY_COLOR[activity] : "var(--text-secondary)",
+              background: dotColor(pane, activity),
             }}
           />
           <span
-            title={pane.termTitle ?? pane.title}
+            title={paneName(pane)}
             style={{
               fontSize: 12,
               fontWeight: 500,
@@ -333,7 +357,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
               minWidth: 0,
             }}
           >
-            {pane.termTitle ?? pane.title}
+            {paneName(pane)}
           </span>
           <span style={{
             fontSize: 10,
@@ -367,21 +391,21 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
             </span>
           )}
         </div>
-        <button
-          onClick={(e) => { e.stopPropagation(); onClose(); }}
-          aria-label="Close pane"
-          style={{
-            background: "none",
-            border: "none",
-            color: "var(--text-placeholder)",
-            fontSize: 15,
-            lineHeight: 1,
-            padding: "0 2px",
-            borderRadius: 3,
-          }}
-        >
-          ×
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+          <HeaderButton label="Minimize (Ctrl+Shift+M)" onClick={onMinimize}>
+            <svg {...ICON}><path d="M2.5 9h7" /></svg>
+          </HeaderButton>
+          <HeaderButton label={zoomed ? "Unzoom (Ctrl+Shift+Enter)" : "Zoom (Ctrl+Shift+Enter)"} onClick={onZoom}>
+            {zoomed ? (
+              <svg {...ICON}><path d="M5 1.5V5H1.5M7 10.5V7h3.5M5 5 1.5 1.5M7 7l3.5 3.5" /></svg>
+            ) : (
+              <svg {...ICON}><path d="M7.5 1.5h3v3M4.5 10.5h-3v-3M10.5 1.5 7 5M1.5 10.5 5 7" /></svg>
+            )}
+          </HeaderButton>
+          <HeaderButton label="Close (Ctrl+Shift+W)" onClick={onClose}>
+            <svg {...ICON}><path d="M3 3l6 6M9 3l-6 6" /></svg>
+          </HeaderButton>
+        </div>
       </div>
       <div ref={containerRef} style={{ flex: 1, minHeight: 0, overflow: "hidden" }} />
     </div>

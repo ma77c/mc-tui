@@ -27,6 +27,8 @@ export interface Pane {
   sessionId?: string;
   /** Claude panes only: the permission mode last reported, restored on restart. */
   permissionMode?: string;
+  /** Hidden from the grid and shown as a pill in the bottom bar. Keeps running. */
+  minimized?: boolean;
 }
 
 export interface TodoItem {
@@ -43,6 +45,8 @@ export interface SavedState {
   sidebarOpen: boolean;
   todos: TodoItem[];
   fontSize: number;
+  /** The pane filling the grid, if one is zoomed. */
+  zoomedPaneId?: string;
 }
 
 export interface AppConfig {

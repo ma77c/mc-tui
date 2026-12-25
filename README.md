@@ -22,9 +22,13 @@ Built with [Tauri v2](https://tauri.app) (Rust) and React + TypeScript, with [xt
 | `Ctrl+Shift+N` | New Claude pane |
 | `Ctrl+Shift+T` | New shell pane |
 | `Ctrl+Shift+W` | Close the focused pane |
+| `Ctrl+Shift+Enter` | Zoom the focused pane to fill the grid, or unzoom |
+| `Ctrl+Shift+M` | Minimize the focused pane to the bottom bar |
 | `Alt+←` `Alt+→` `Alt+↑` `Alt+↓` | Focus the pane in that direction |
 | `Ctrl+=` / `Ctrl+-` | Larger / smaller terminal font |
 | `Ctrl+0` | Reset font size |
+
+Each pane's header also has minimize, zoom, and close buttons, and double-clicking the header toggles zoom. Minimized panes appear as pills in a bar at the bottom, with their live status; click one to bring it back. Minimized and zoomed-out panes keep running.
 
 `exit` in a shell or `/exit` in Claude closes the pane. If a pane's program crashes or fails to start, the pane stays open so you can read the error: press Enter to restart it, or `Ctrl+Shift+W` to close it.
 

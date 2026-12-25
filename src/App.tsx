@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
 import TerminalPane from "./components/TerminalPane";
+import MinimizedBar from "./components/MinimizedBar";
 import { newId } from "./ids";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import {
@@ -44,11 +45,21 @@ function restore(saved: unknown): SavedState | null {
   return {
     version: 1,
     panes,
-    activePaneId: panes.some((p) => p.id === s.activePaneId) ? s.activePaneId! : panes[0].id,
+    activePaneId: panes.some((p) => p.id === s.activePaneId && !p.minimized)
+      ? s.activePaneId!
+      : panes.find((p) => !p.minimized)?.id ?? "",
     sidebarOpen: s.sidebarOpen === true,
     todos: Array.isArray(s.todos) ? s.todos : [],
     fontSize: clampFont(typeof s.fontSize === "number" ? s.fontSize : DEFAULT_FONT_SIZE),
+    zoomedPaneId: typeof s.zoomedPaneId === "string" ? s.zoomedPaneId : undefined,
   };
+}
+
+/** Panes shown in the grid: not minimized, and only the zoomed one if any. */
+function visiblePanes(panes: Pane[], zoomedPaneId: string): Pane[] {
+  const shown = panes.filter((p) => !p.minimized);
+  const zoomed = shown.find((p) => p.id === zoomedPaneId);
+  return zoomed ? [zoomed] : shown;
 }
 
 /** Shows a desktop notification, asking for permission the first time. */
@@ -95,6 +106,9 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
+  const [zoomedPaneId, setZoomedPaneId] = useState("");
+  const zoomRef = useRef(zoomedPaneId);
+  zoomRef.current = zoomedPaneId;
 
   // Not saved: what each Claude pane is doing, by pane id.
   const [activity, setActivity] = useState<Record<string, Activity>>({});
@@ -117,6 +131,7 @@ export default function App() {
           setSidebarOpen(state.sidebarOpen);
           setTodos(state.todos);
           setFontSize(state.fontSize);
+          setZoomedPaneId(state.zoomedPaneId ?? "");
         } else {
           const first = makePane("claude", []);
           setPanes([first]);
@@ -128,14 +143,44 @@ export default function App() {
 
   useEffect(() => {
     if (!loaded) return;
-    const state: SavedState = { version: 1, panes, activePaneId, sidebarOpen, todos, fontSize };
+    const state: SavedState = {
+      version: 1, panes, activePaneId, sidebarOpen, todos, fontSize,
+      zoomedPaneId: zoomedPaneId || undefined,
+    };
     invoke("save_state", { state }).catch((err) => console.error("save_state failed", err));
-  }, [loaded, panes, activePaneId, sidebarOpen, todos, fontSize]);
+  }, [loaded, panes, activePaneId, sidebarOpen, todos, fontSize, zoomedPaneId]);
 
   const addPane = useCallback((type: PaneKind) => {
     const pane = makePane(type, panesRef.current);
     setPanes((prev) => [...prev, pane]);
     setActivePaneId(pane.id);
+    setZoomedPaneId(""); // show the new pane
+  }, []);
+
+  const toggleZoom = useCallback((id: string) => {
+    setZoomedPaneId((z) => (z === id ? "" : id));
+    setActivePaneId(id);
+  }, []);
+
+  /** Hides a pane in the bottom bar and moves focus to the nearest shown pane. */
+  const minimizePane = useCallback((id: string) => {
+    const list = panesRef.current;
+    const index = list.findIndex((p) => p.id === id);
+    if (index < 0) return;
+    const next = list.map((p) => (p.id === id ? { ...p, minimized: true } : p));
+    setPanes(next);
+    if (zoomRef.current === id) setZoomedPaneId("");
+    if (activeRef.current === id) {
+      const shown = next.filter((p) => !p.minimized);
+      const after = next.slice(index + 1).find((p) => !p.minimized);
+      setActivePaneId((after ?? shown[shown.length - 1])?.id ?? "");
+    }
+  }, []);
+
+  const restorePane = useCallback((id: string) => {
+    setPanes((prev) => prev.map((p) => (p.id === id ? { ...p, minimized: false } : p)));
+    setZoomedPaneId("");
+    setActivePaneId(id);
   }, []);
 
   const removePane = useCallback((id: string) => {
@@ -149,8 +194,11 @@ export default function App() {
       return;
     }
     setPanes(next);
+    if (zoomRef.current === id) setZoomedPaneId("");
     if (activeRef.current === id) {
-      setActivePaneId(next[Math.min(index, next.length - 1)].id);
+      const shown = next.filter((p) => !p.minimized);
+      const after = next.slice(index).find((p) => !p.minimized);
+      setActivePaneId((after ?? shown[shown.length - 1])?.id ?? "");
     }
   }, []);
 
@@ -251,6 +299,14 @@ export default function App() {
           if (activeRef.current) removePane(activeRef.current);
           return true;
         }
+        if (e.ctrlKey && e.shiftKey && !e.altKey && (e.code === "Enter" || e.code === "NumpadEnter")) {
+          if (activeRef.current) toggleZoom(activeRef.current);
+          return true;
+        }
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyM") {
+          if (activeRef.current) minimizePane(activeRef.current);
+          return true;
+        }
         if (e.ctrlKey && !e.altKey && (e.code === "Equal" || e.code === "NumpadAdd")) {
           setFontSize((s) => clampFont(s + 1));
           return true;
@@ -264,7 +320,7 @@ export default function App() {
           return true;
         }
         if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key.startsWith("Arrow")) {
-          const list = panesRef.current;
+          const list = visiblePanes(panesRef.current, zoomRef.current);
           const index = list.findIndex((p) => p.id === activeRef.current);
           const target = index < 0 ? null : neighbor(index, list.length, e.key as Direction);
           if (target !== null) setActivePaneId(list[target].id);
@@ -279,10 +335,13 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [addPane, removePane]);
+  }, [addPane, removePane, toggleZoom, minimizePane]);
 
-  const cols = gridColumns(panes.length);
-  const rows = Math.max(1, Math.ceil(panes.length / cols));
+  const shown = visiblePanes(panes, zoomedPaneId);
+  const shownIds = new Set(shown.map((p) => p.id));
+  const zoomed = shown.length === 1 && shown[0].id === zoomedPaneId;
+  const cols = gridColumns(shown.length);
+  const rows = Math.max(1, Math.ceil(shown.length / cols));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
@@ -295,9 +354,11 @@ export default function App() {
       />
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
         <Sidebar open={sidebarOpen} todos={todos} onChange={setTodos} />
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
         <div
           style={{
             flex: 1,
+            minHeight: 0,
             padding: "var(--pane-gap)",
             overflow: "hidden",
             display: "grid",
@@ -306,6 +367,18 @@ export default function App() {
             gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
           }}
         >
+          {loaded && shown.length === 0 && (
+            <div style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              color: "var(--text-secondary)",
+              fontSize: 13,
+            }}>
+              All panes are minimized. Click one below to bring it back.
+            </div>
+          )}
+          {/* Every pane stays mounted, hidden or not: unmounting would end its process. */}
           {loaded && panes.map((pane) => (
             <TerminalPane
               key={pane.id}
@@ -319,8 +392,18 @@ export default function App() {
               onSession={(session) => setPaneSession(pane.id, session)}
               onActivity={(next, source) => reportActivity(pane.id, next, source)}
               activity={activity[pane.id] ?? "idle"}
+              hidden={!shownIds.has(pane.id)}
+              zoomed={zoomed && pane.id === zoomedPaneId}
+              onZoom={() => toggleZoom(pane.id)}
+              onMinimize={() => minimizePane(pane.id)}
             />
           ))}
+        </div>
+        <MinimizedBar
+          panes={panes.filter((p) => p.minimized)}
+          activity={activity}
+          onRestore={restorePane}
+        />
         </div>
       </div>
     </div>
