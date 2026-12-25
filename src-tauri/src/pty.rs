@@ -2,21 +2,51 @@ use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize}
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::Emitter;
+
+/// Shared between the session (which kills it on close) and the reader thread
+/// (which collects the exit code when it ends on its own).
+type SharedChild = Arc<Mutex<Box<dyn Child + Send + Sync>>>;
+
+/// Payload of `pty-exit-<id>`. `code` is None when it couldn't be read.
+#[derive(Clone, serde::Serialize)]
+struct ExitInfo {
+    code: Option<u32>,
+}
 
 pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    child: SharedChild,
 }
 
 impl Drop for PtySession {
     // kill() sends SIGHUP, then SIGKILL if the process survives a short grace period;
     // wait() reaps it so no zombie is left behind.
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
+}
+
+/// The exit code of a process whose PTY just closed. It usually has exited
+/// already; poll briefly without holding the lock, so a close can still kill it.
+fn exit_code(child: &SharedChild) -> Option<u32> {
+    for _ in 0..40 {
+        if let Ok(mut child) = child.lock() {
+            match child.try_wait() {
+                Ok(Some(status)) => return Some(status.exit_code()),
+                Ok(None) => {}
+                Err(_) => return None,
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    None
 }
 
 pub struct PtyManager {
@@ -35,6 +65,7 @@ impl PtyManager {
         id: String,
         program: &str,
         args: &[String],
+        env: &[(String, String)],
         cwd: &Path,
         cols: u16,
         rows: u16,
@@ -57,8 +88,12 @@ impl PtyManager {
         cmd.cwd(cwd);
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
+        for (key, value) in env {
+            cmd.env(key, value);
+        }
 
-        let child = pair.slave.spawn_command(cmd)?;
+        let child: SharedChild = Arc::new(Mutex::new(pair.slave.spawn_command(cmd)?));
+        let child_for_reader = Arc::clone(&child);
 
         let writer = pair.master.take_writer()?;
         let mut reader = pair.master.try_clone_reader()?;
@@ -82,7 +117,8 @@ impl PtyManager {
                     Err(_) => break,
                 }
             }
-            let _ = app_handle.emit(&format!("pty-exit-{}", id_clone), ());
+            let code = exit_code(&child_for_reader);
+            let _ = app_handle.emit(&format!("pty-exit-{}", id_clone), ExitInfo { code });
         });
 
         self.sessions.insert(
@@ -95,6 +131,10 @@ impl PtyManager {
         );
 
         Ok(id)
+    }
+
+    pub fn contains(&self, id: &str) -> bool {
+        self.sessions.contains_key(id)
     }
 
     pub fn write(&mut self, id: &str, data: &[u8]) -> Result<(), Box<dyn std::error::Error>> {

@@ -26,6 +26,36 @@ fn state_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(APP_DIR).join("state.json"))
 }
 
+/// Where a Claude pane's SessionStart hook reports its current session, so
+/// mc-tui notices `/resume` and `/clear`. Files are removed when their pane
+/// closes, and the folder is emptied at startup in case of a crash.
+fn pane_sessions_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().data_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join(APP_DIR).join("pane-sessions"))
+}
+
+pub fn pane_session_path(app: &AppHandle, pty_id: &str) -> Result<PathBuf, String> {
+    let dir = pane_sessions_dir(app)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(format!("{pty_id}.json")))
+}
+
+pub fn clear_pane_sessions(app: &AppHandle) {
+    if let Ok(dir) = pane_sessions_dir(app) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// The session id, and the permission mode if the event carries one, from the
+/// hook input Claude last passed to a pane's hooks.
+pub fn read_pane_session(path: &Path) -> Option<(String, Option<String>)> {
+    let text = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let session = value.get("session_id")?.as_str()?.to_owned();
+    let mode = value.get("permission_mode").and_then(|m| m.as_str()).map(str::to_owned);
+    Some((session, mode))
+}
+
 pub fn load_config(app: &AppHandle) -> Config {
     config_path(app)
         .ok()

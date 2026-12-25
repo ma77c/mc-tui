@@ -147,6 +147,27 @@ export default function App() {
     );
   }, []);
 
+  const setPaneSession = useCallback(
+    (id: string, session: { sessionId: string; permissionMode?: string | null }) => {
+      const permissionMode = session.permissionMode ?? undefined;
+      setPanes((prev) =>
+        prev.some(
+          (p) =>
+            p.id === id &&
+            p.type === "claude" &&
+            (p.sessionId !== session.sessionId || (permissionMode && p.permissionMode !== permissionMode)),
+        )
+          ? prev.map((p) =>
+              p.id === id
+                ? { ...p, sessionId: session.sessionId, permissionMode: permissionMode ?? p.permissionMode }
+                : p,
+            )
+          : prev,
+      );
+    },
+    [],
+  );
+
   // Capture phase, so app shortcuts win over the focused terminal, which would
   // otherwise consume the keys and send them to the shell.
   useEffect(() => {
@@ -227,6 +248,7 @@ export default function App() {
               onClose={() => removePane(pane.id)}
               onSpawned={(cwd) => setPaneCwd(pane.id, cwd)}
               onTitle={(title) => setPaneTermTitle(pane.id, title)}
+              onSession={(session) => setPaneSession(pane.id, session)}
             />
           ))}
         </div>

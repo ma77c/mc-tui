@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { invoke } from "@tauri-apps/api/core";
@@ -15,6 +15,22 @@ interface TerminalPaneProps {
   onClose: () => void;
   onSpawned: (cwd: string) => void;
   onTitle: (title: string | undefined) => void;
+  /** Claude panes: the session and permission mode the pane is now on. */
+  onSession: (session: { sessionId: string; permissionMode?: string | null }) => void;
+}
+
+/** A shell that dies this soon after starting failed to start; keep it open. */
+const QUICK_EXIT_MS = 2000;
+
+/**
+ * Whether a process that ended on its own should close its pane. Claude exits
+ * 0 on `/exit`, so anything else is a crash or a startup failure. A shell's
+ * `exit` passes on the last command's code, so any code counts, unless the
+ * shell died right after starting.
+ */
+function closesPane(type: Pane["type"], code: number | null, ranMs: number): boolean {
+  if (type === "claude") return code === 0;
+  return code === 0 || ranMs >= QUICK_EXIT_MS;
 }
 
 /** Tidies a title set by the program: Claude Code prefixes a spinner glyph. */
@@ -23,11 +39,13 @@ function cleanTitle(raw: string): string | undefined {
   return title && title !== "Claude Code" ? title : undefined;
 }
 
-export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned, onTitle }: TerminalPaneProps) {
+export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned, onTitle, onSession }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const ptyIdRef = useRef<string | null>(null);
+  // Set when the process ended but the pane stayed open (crash, failed start).
+  const [exit, setExit] = useState<{ code: number | null } | null>(null);
   // The process is started once per pane id; these let the mount effect read the
   // latest values without restarting the process when they change.
   const paneRef = useRef(pane);
@@ -38,6 +56,8 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
   onSpawnedRef.current = onSpawned;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onSessionRef = useRef(onSession);
+  onSessionRef.current = onSession;
   const onTitleRef = useRef(onTitle);
   onTitleRef.current = onTitle;
 
@@ -100,25 +120,78 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
       else unlisteners.push(stop);
     };
 
+    // True while the process has ended and Enter would restart it.
+    let exited = false;
+    terminal.onData(async (data) => {
+      if (exited) {
+        if (data === "\r") {
+          terminal.reset();
+          spawnPty();
+        }
+        return;
+      }
+      if (ptyIdRef.current) {
+        try {
+          await invoke("write_pty", { id: ptyIdRef.current, data });
+        } catch { /* pty closed */ }
+      }
+    });
+
+    const stayExited = (message: string, code: number | null) => {
+      exited = true;
+      setExit({ code });
+      // The dead program may have left the cursor mid-screen, hidden, or in the
+      // alternate screen: reset those and write below everything it drew.
+      terminal.write(`\x1b[0m\x1b[?25h\x1b[?1049l\x1b[${terminal.rows};1H\r\n`);
+      terminal.writeln(`\x1b[2m${message ? message + " " : ""}Press Enter to restart, or Ctrl+Shift+W to close.\x1b[0m`);
+    };
+
     const spawnPty = async () => {
+      exited = false;
+      setExit(null);
       const ptyId = newId();
+      const stops: (() => void)[] = [];
+      // Each listener can be stopped on exit and again on unmount; only once counts.
+      const own = (unlisten: () => void) => {
+        let done = false;
+        const stop = () => { if (!done) { done = true; unlisten(); } };
+        stops.push(stop);
+        track(stop);
+      };
+      let startedAt = Date.now();
       try {
         // Subscribe before the process starts, so early output and a quick exit
         // aren't missed.
-        track(await listen<number[]>(`pty-output-${ptyId}`, (event) => {
+        own(await listen<number[]>(`pty-output-${ptyId}`, (event) => {
           if (event.payload) {
             terminal.write(new Uint8Array(event.payload));
           }
         }));
-        // The process ended on its own (`exit`, `/exit`): close the pane.
-        track(await listen(`pty-exit-${ptyId}`, () => onCloseRef.current()));
+        own(await listen<{ code: number | null }>(`pty-exit-${ptyId}`, (event) => {
+          const { code } = event.payload;
+          if (closesPane(type, code, Date.now() - startedAt)) {
+            onCloseRef.current();
+            return;
+          }
+          // Keep the pane so the error stays readable; reap the dead process.
+          stops.forEach((stop) => stop());
+          invoke("close_pty", { id: ptyId }).catch(() => {});
+          if (ptyIdRef.current === ptyId) ptyIdRef.current = null;
+          stayExited(`Exited with code ${code ?? "unknown"}.`, code);
+        }));
+        own(await listen<{ sessionId: string; permissionMode?: string | null }>(
+          `pty-session-${ptyId}`,
+          (event) => onSessionRef.current(event.payload),
+        ));
         if (disposed) return;
 
+        startedAt = Date.now();
         const result: { id: string; cwd: string } = await invoke("spawn_pane", {
           ptyId,
           kind: type,
-          cwd: cwd ?? null,
-          sessionId: sessionId ?? null,
+          cwd: paneRef.current.cwd ?? cwd ?? null,
+          sessionId: paneRef.current.sessionId ?? sessionId ?? null,
+          permissionMode: paneRef.current.permissionMode ?? null,
           cols: terminal.cols,
           rows: terminal.rows,
         });
@@ -131,16 +204,10 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
         onSpawnedRef.current(result.cwd);
         // Resizes that happened while the process was starting had no PTY to go to.
         syncSize();
-
-        terminal.onData(async (data) => {
-          if (ptyIdRef.current) {
-            try {
-              await invoke("write_pty", { id: ptyIdRef.current, data });
-            } catch { /* pty closed */ }
-          }
-        });
       } catch (err) {
+        stops.forEach((stop) => stop());
         terminal.writeln(`\x1b[31mFailed to start ${type}: ${err}\x1b[0m`);
+        stayExited("", null);
       }
     };
     spawnPty();
@@ -235,6 +302,17 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
           }}>
             {isClaude ? "Claude" : "Shell"}
           </span>
+          {exit && (
+            <span style={{
+              fontSize: 10,
+              fontWeight: 500,
+              color: "var(--danger)",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+            }}>
+              {exit.code === null ? "stopped" : `exited ${exit.code}`}
+            </span>
+          )}
         </div>
         <button
           onClick={(e) => { e.stopPropagation(); onClose(); }}

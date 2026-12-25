@@ -10,6 +10,8 @@ export interface Pane {
   cwd?: string;
   /** Claude panes only: the Claude Code session to resume on restart. */
   sessionId?: string;
+  /** Claude panes only: the permission mode last reported, restored on restart. */
+  permissionMode?: string;
 }
 
 export interface TodoItem {
