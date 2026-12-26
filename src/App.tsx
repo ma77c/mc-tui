@@ -319,7 +319,7 @@ export default function App() {
           setFontSize(DEFAULT_FONT_SIZE);
           return true;
         }
-        if (e.altKey && !e.ctrlKey && !e.shiftKey && e.key.startsWith("Arrow")) {
+        if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.startsWith("Arrow")) {
           const list = visiblePanes(panesRef.current, zoomRef.current);
           const index = list.findIndex((p) => p.id === activeRef.current);
           const target = index < 0 ? null : neighbor(index, list.length, e.key as Direction);

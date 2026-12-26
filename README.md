@@ -24,7 +24,7 @@ Built with [Tauri v2](https://tauri.app) (Rust) and React + TypeScript, with [xt
 | `Ctrl+Shift+W` | Close the focused pane |
 | `Ctrl+Shift+Enter` | Zoom the focused pane to fill the grid, or unzoom |
 | `Ctrl+Shift+M` | Minimize the focused pane to the bottom bar |
-| `Alt+←` `Alt+→` `Alt+↑` `Alt+↓` | Focus the pane in that direction |
+| `Ctrl+←` `Ctrl+→` `Ctrl+↑` `Ctrl+↓` | Focus the pane in that direction |
 | `Ctrl+=` / `Ctrl+-` | Larger / smaller terminal font |
 | `Ctrl+0` | Reset font size |
 
