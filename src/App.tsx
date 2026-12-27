@@ -19,6 +19,9 @@ import {
 const DEFAULT_FONT_SIZE = 13;
 const MIN_FONT_SIZE = 8;
 const MAX_FONT_SIZE = 32;
+// Scale of the app's own interface (top bar, pane headers, bottom bar), not the terminals.
+const MIN_UI_SCALE = 0.8;
+const MAX_UI_SCALE = 2;
 
 type Direction = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
 
@@ -51,6 +54,7 @@ function restore(saved: unknown): SavedState | null {
     sidebarOpen: s.sidebarOpen === true,
     todos: Array.isArray(s.todos) ? s.todos : [],
     fontSize: clampFont(typeof s.fontSize === "number" ? s.fontSize : DEFAULT_FONT_SIZE),
+    uiScale: clampScale(typeof s.uiScale === "number" ? s.uiScale : 1),
     zoomedPaneId: typeof s.zoomedPaneId === "string" ? s.zoomedPaneId : undefined,
   };
 }
@@ -73,6 +77,11 @@ async function notify(title: string, body: string) {
 
 function clampFont(size: number) {
   return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, size));
+}
+
+/** Clamps the interface scale and rounds it to one decimal, so steps stay exact. */
+function clampScale(scale: number) {
+  return Math.round(Math.min(MAX_UI_SCALE, Math.max(MIN_UI_SCALE, scale)) * 10) / 10;
 }
 
 function gridColumns(count: number) {
@@ -106,6 +115,19 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
+  const [uiScale, setUiScale] = useState(1);
+
+  const changeFont = useCallback((delta: number | null) => {
+    setFontSize((s) => (delta === null ? DEFAULT_FONT_SIZE : clampFont(s + delta)));
+  }, []);
+  const changeScale = useCallback((delta: number | null) => {
+    setUiScale((s) => (delta === null ? 1 : clampScale(s + delta)));
+  }, []);
+
+  // Chrome elements read this through `zoom: var(--ui-zoom)`.
+  useEffect(() => {
+    document.documentElement.style.setProperty("--ui-zoom", String(uiScale));
+  }, [uiScale]);
   const [zoomedPaneId, setZoomedPaneId] = useState("");
   const zoomRef = useRef(zoomedPaneId);
   zoomRef.current = zoomedPaneId;
@@ -131,6 +153,7 @@ export default function App() {
           setSidebarOpen(state.sidebarOpen);
           setTodos(state.todos);
           setFontSize(state.fontSize);
+          setUiScale(state.uiScale ?? 1);
           setZoomedPaneId(state.zoomedPaneId ?? "");
         } else {
           const first = makePane("claude", []);
@@ -144,11 +167,11 @@ export default function App() {
   useEffect(() => {
     if (!loaded) return;
     const state: SavedState = {
-      version: 1, panes, activePaneId, sidebarOpen, todos, fontSize,
+      version: 1, panes, activePaneId, sidebarOpen, todos, fontSize, uiScale,
       zoomedPaneId: zoomedPaneId || undefined,
     };
     invoke("save_state", { state }).catch((err) => console.error("save_state failed", err));
-  }, [loaded, panes, activePaneId, sidebarOpen, todos, fontSize, zoomedPaneId]);
+  }, [loaded, panes, activePaneId, sidebarOpen, todos, fontSize, uiScale, zoomedPaneId]);
 
   const addPane = useCallback((type: PaneKind) => {
     const pane = makePane(type, panesRef.current);
@@ -307,16 +330,28 @@ export default function App() {
           if (activeRef.current) minimizePane(activeRef.current);
           return true;
         }
-        if (e.ctrlKey && !e.altKey && (e.code === "Equal" || e.code === "NumpadAdd")) {
-          setFontSize((s) => clampFont(s + 1));
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "Equal") {
+          changeScale(0.1);
           return true;
         }
-        if (e.ctrlKey && !e.altKey && (e.code === "Minus" || e.code === "NumpadSubtract")) {
-          setFontSize((s) => clampFont(s - 1));
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "Minus") {
+          changeScale(-0.1);
+          return true;
+        }
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "Digit0") {
+          changeScale(null);
+          return true;
+        }
+        if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === "Equal" || e.code === "NumpadAdd")) {
+          changeFont(1);
+          return true;
+        }
+        if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === "Minus" || e.code === "NumpadSubtract")) {
+          changeFont(-1);
           return true;
         }
         if (e.ctrlKey && !e.altKey && !e.shiftKey && (e.code === "Digit0" || e.code === "Numpad0")) {
-          setFontSize(DEFAULT_FONT_SIZE);
+          changeFont(null);
           return true;
         }
         if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.startsWith("Arrow")) {
@@ -335,7 +370,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [addPane, removePane, toggleZoom, minimizePane]);
+  }, [addPane, removePane, toggleZoom, minimizePane, changeFont, changeScale]);
 
   const shown = visiblePanes(panes, zoomedPaneId);
   const shownIds = new Set(shown.map((p) => p.id));
@@ -351,6 +386,7 @@ export default function App() {
         paneCount={panes.length}
         busyCount={panes.filter((p) => activity[p.id] === "busy").length}
         waitingCount={panes.filter((p) => activity[p.id] === "waiting").length}
+        sizes={{ fontSize, defaultFontSize: DEFAULT_FONT_SIZE, uiScale, changeFont, changeScale }}
       />
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
         <Sidebar open={sidebarOpen} todos={todos} onChange={setTodos} />
@@ -374,6 +410,7 @@ export default function App() {
               justifyContent: "center",
               color: "var(--text-secondary)",
               fontSize: 13,
+              zoom: "var(--ui-zoom)",
             }}>
               All panes are minimized. Click one below to bring it back.
             </div>

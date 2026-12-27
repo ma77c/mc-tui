@@ -37,6 +37,17 @@ export interface TodoItem {
   done: boolean;
 }
 
+/** Text sizes and the actions that change them, for the Settings panel. */
+export interface SizeControls {
+  fontSize: number;
+  defaultFontSize: number;
+  uiScale: number;
+  /** Changes the terminal font by `delta` points, or resets it when null. */
+  changeFont: (delta: number | null) => void;
+  /** Changes the interface scale by `delta`, or resets it when null. */
+  changeScale: (delta: number | null) => void;
+}
+
 /** Everything persisted to state.json between runs. */
 export interface SavedState {
   version: 1;
@@ -45,6 +56,8 @@ export interface SavedState {
   sidebarOpen: boolean;
   todos: TodoItem[];
   fontSize: number;
+  /** Scale of the app's interface, apart from the terminals (1 = normal). */
+  uiScale?: number;
   /** The pane filling the grid, if one is zoomed. */
   zoomedPaneId?: string;
 }

@@ -33,6 +33,7 @@ export default function Sidebar({ open, todos, onChange }: SidebarProps) {
   return (
     <div
       style={{
+        zoom: "var(--ui-zoom)",
         width: "var(--sidebar-width)",
         height: "100%",
         background: "var(--bg)",

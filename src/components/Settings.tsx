@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { type AppConfig } from "../types";
+import { type AppConfig, type SizeControls } from "../types";
 
 interface SettingsProps {
   onClose: () => void;
+  sizes: SizeControls;
 }
 
-export default function Settings({ onClose }: SettingsProps) {
+export default function Settings({ onClose, sizes }: SettingsProps) {
   const [directory, setDirectory] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -61,6 +62,23 @@ export default function Settings({ onClose }: SettingsProps) {
       } as React.CSSProperties}
     >
       <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 14 }}>Settings</div>
+      <SizeRow
+        label="Terminal text"
+        value={`${sizes.fontSize}px`}
+        isDefault={sizes.fontSize === sizes.defaultFontSize}
+        keys="Ctrl+= / Ctrl+- / Ctrl+0"
+        onChange={sizes.changeFont}
+        step={1}
+      />
+      <SizeRow
+        label="Interface"
+        value={`${Math.round(sizes.uiScale * 100)}%`}
+        isDefault={sizes.uiScale === 1}
+        keys="Ctrl+Shift+= / - / 0"
+        onChange={sizes.changeScale}
+        step={0.1}
+      />
+      <div style={{ borderTop: "1px solid var(--border)", margin: "4px 0 14px" }} />
       <form onSubmit={(e) => { e.preventDefault(); save(); }}>
         <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 6 }}>
           Default directory
@@ -117,6 +135,57 @@ export default function Settings({ onClose }: SettingsProps) {
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+interface SizeRowProps {
+  label: string;
+  value: string;
+  isDefault: boolean;
+  keys: string;
+  step: number;
+  onChange: (delta: number | null) => void;
+}
+
+/** One size setting: label, smaller / value / larger, and a reset button. */
+function SizeRow({ label, value, isDefault, keys, step, onChange }: SizeRowProps) {
+  const button: React.CSSProperties = {
+    width: 26,
+    height: 26,
+    background: "var(--bg-secondary)",
+    border: "1px solid var(--border)",
+    borderRadius: "var(--radius-sm)",
+    fontSize: 14,
+    lineHeight: 1,
+    color: "var(--text)",
+  };
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <span style={{ fontSize: 12, fontWeight: 500, flex: 1 }}>{label}</span>
+        <button type="button" style={button} onClick={() => onChange(-step)} aria-label={`Smaller ${label}`}>−</button>
+        <span style={{ fontSize: 12, width: 44, textAlign: "center", fontVariantNumeric: "tabular-nums" }}>{value}</span>
+        <button type="button" style={button} onClick={() => onChange(step)} aria-label={`Larger ${label}`}>+</button>
+        <button
+          type="button"
+          onClick={() => onChange(null)}
+          disabled={isDefault}
+          style={{
+            background: "none",
+            border: "1px solid var(--border)",
+            borderRadius: "var(--radius-sm)",
+            padding: "4px 10px",
+            marginLeft: 4,
+            fontSize: 12,
+            color: isDefault ? "var(--text-placeholder)" : "var(--accent)",
+            cursor: isDefault ? "default" : "pointer",
+          }}
+        >
+          Reset
+        </button>
+      </div>
+      <div style={{ fontSize: 11, color: "var(--text-placeholder)", marginTop: 3 }}>{keys}</div>
     </div>
   );
 }

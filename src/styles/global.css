@@ -1,4 +1,5 @@
 :root {
+  --ui-zoom: 1;
   --bg: #fafafa;
   --bg-secondary: #f0f0f0;
   --bg-hover: #e8e8e8;

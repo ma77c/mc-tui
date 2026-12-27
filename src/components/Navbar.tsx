@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import WindowControls from "./WindowControls";
 import Settings from "./Settings";
+import { type SizeControls } from "../types";
 
 interface NavbarProps {
   onToggleSidebar: () => void;
@@ -8,9 +9,10 @@ interface NavbarProps {
   paneCount: number;
   busyCount: number;
   waitingCount: number;
+  sizes: SizeControls;
 }
 
-export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount, busyCount, waitingCount }: NavbarProps) {
+export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount, busyCount, waitingCount, sizes }: NavbarProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
@@ -18,6 +20,7 @@ export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount, busyCo
     <div
       data-tauri-drag-region
       style={{
+        zoom: "var(--ui-zoom)",
         position: "relative",
         height: "var(--navbar-height)",
         background: "var(--bg)",
@@ -66,20 +69,20 @@ export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount, busyCo
         WebkitAppRegion: "no-drag",
       } as React.CSSProperties}>
         {waitingCount > 0 && (
-          <span style={{ fontSize: 11, fontWeight: 600, color: "var(--danger)" }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--danger)" }}>
             {waitingCount} needs you
           </span>
         )}
         {busyCount > 0 && (
-          <span style={{ fontSize: 11, fontWeight: 600, color: "var(--accent)" }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: "var(--accent)" }}>
             {busyCount} working
           </span>
         )}
-        <span style={{ fontSize: 11, color: "var(--text-secondary)" }}>
+        <span style={{ fontSize: 13, color: "var(--text-secondary)" }}>
           {paneCount} {paneCount === 1 ? "pane" : "panes"}
         </span>
         <div style={{
-          fontSize: 10,
+          fontSize: 12,
           color: "var(--text-placeholder)",
           display: "flex",
           gap: 12,
@@ -110,7 +113,7 @@ export default function Navbar({ onToggleSidebar, sidebarOpen, paneCount, busyCo
         </button>
         <WindowControls />
       </div>
-      {settingsOpen && <Settings onClose={closeSettings} />}
+      {settingsOpen && <Settings onClose={closeSettings} sizes={sizes} />}
     </div>
   );
 }
@@ -120,6 +123,6 @@ const kbdStyle: React.CSSProperties = {
   border: "1px solid var(--border)",
   borderRadius: 3,
   padding: "1px 4px",
-  fontSize: 10,
+  fontSize: 12,
   fontFamily: "inherit",
 };

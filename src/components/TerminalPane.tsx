@@ -324,7 +324,8 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
         onDoubleClick={onZoom}
         title="Double-click to zoom"
         style={{
-          height: 32,
+          zoom: "var(--ui-zoom)",
+          height: 36,
           display: "flex",
           alignItems: "center",
           justifyContent: "space-between",
@@ -348,7 +349,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
           <span
             title={paneName(pane)}
             style={{
-              fontSize: 12,
+              fontSize: 14,
               fontWeight: 500,
               color: isActive ? "var(--text)" : "var(--text-secondary)",
               whiteSpace: "nowrap",
@@ -360,7 +361,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
             {paneName(pane)}
           </span>
           <span style={{
-            fontSize: 10,
+            fontSize: 12,
             fontWeight: 500,
             color: "var(--text-placeholder)",
             whiteSpace: "nowrap",
@@ -370,7 +371,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
           </span>
           {label && !exit && (
             <span style={{
-              fontSize: 10,
+              fontSize: 12,
               fontWeight: 600,
               color: ACTIVITY_COLOR[activity],
               whiteSpace: "nowrap",
@@ -381,7 +382,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
           )}
           {exit && (
             <span style={{
-              fontSize: 10,
+              fontSize: 12,
               fontWeight: 500,
               color: "var(--danger)",
               whiteSpace: "nowrap",

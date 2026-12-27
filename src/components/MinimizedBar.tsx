@@ -13,6 +13,7 @@ export default function MinimizedBar({ panes, activity, onRestore }: MinimizedBa
   return (
     <div
       style={{
+        zoom: "var(--ui-zoom)",
         display: "flex",
         alignItems: "center",
         gap: 6,
@@ -37,24 +38,24 @@ export default function MinimizedBar({ panes, activity, onRestore }: MinimizedBa
               alignItems: "center",
               gap: 6,
               maxWidth: 240,
-              height: 26,
+              height: 30,
               padding: "0 10px",
-              borderRadius: 13,
+              borderRadius: 15,
               border: `1px solid ${needsYou ? "var(--danger)" : "var(--border)"}`,
               background: "var(--bg)",
               color: "var(--text)",
-              fontSize: 12,
+              fontSize: 14,
               flexShrink: 0,
             }}
           >
             <span
               className={isClaude && state === "busy" ? "mc-pulse" : undefined}
-              style={{ width: 7, height: 7, borderRadius: "50%", flexShrink: 0, background: dotColor(pane, state) }}
+              style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, background: dotColor(pane, state) }}
             />
             <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", fontWeight: 500 }}>
               {paneName(pane)}
             </span>
-            <span style={{ fontSize: 10, color: "var(--text-placeholder)", flexShrink: 0 }}>
+            <span style={{ fontSize: 12, color: "var(--text-placeholder)", flexShrink: 0 }}>
               {label ?? (isClaude ? "Claude" : "Shell")}
             </span>
           </button>
