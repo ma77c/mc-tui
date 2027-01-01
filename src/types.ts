@@ -37,6 +37,8 @@ export interface TodoItem {
   done: boolean;
 }
 
+export type Theme = "light" | "dark";
+
 /** Text sizes and the actions that change them, for the Settings panel. */
 export interface SizeControls {
   fontSize: number;
@@ -58,6 +60,8 @@ export interface SavedState {
   fontSize: number;
   /** Scale of the app's interface, apart from the terminals (1 = normal). */
   uiScale?: number;
+  /** Light or dark colours. Follows the system until first chosen. */
+  theme?: Theme;
   /** The pane filling the grid, if one is zoomed. */
   zoomedPaneId?: string;
 }

@@ -1,17 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { TERMINAL_THEMES } from "../terminalThemes";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
 import { ACTIVITY_COLOR, ACTIVITY_LABEL, dotColor, paneName } from "../activity";
 import { newId } from "../ids";
-import { type Activity, type ActivitySource, type Pane, type PaneSessionReport } from "../types";
+import { type Activity, type ActivitySource, type Pane, type PaneSessionReport, type Theme } from "../types";
 
 interface TerminalPaneProps {
   pane: Pane;
   isActive: boolean;
   fontSize: number;
+  theme: Theme;
   onFocus: () => void;
   onClose: () => void;
   onSpawned: (cwd: string) => void;
@@ -81,7 +83,7 @@ function cleanTitle(raw: string): string | undefined {
   return title && title !== "Claude Code" ? title : undefined;
 }
 
-export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClose, onSpawned, onTitle, onSession, onActivity, activity, hidden, zoomed, onZoom, onMinimize }: TerminalPaneProps) {
+export default function TerminalPane({ pane, isActive, fontSize, theme, onFocus, onClose, onSpawned, onTitle, onSession, onActivity, activity, hidden, zoomed, onZoom, onMinimize }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
@@ -94,6 +96,8 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
   paneRef.current = pane;
   const fontSizeRef = useRef(fontSize);
   fontSizeRef.current = fontSize;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const onSpawnedRef = useRef(onSpawned);
   onSpawnedRef.current = onSpawned;
   const onCloseRef = useRef(onClose);
@@ -123,29 +127,7 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
       cursorStyle: "bar",
       fontSize: fontSizeRef.current,
       fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
-      theme: {
-        background: "#ffffff",
-        foreground: "#333333",
-        cursor: "#333333",
-        selectionBackground: "#b5d5ff",
-        selectionForeground: "#000000",
-        black: "#000000",
-        red: "#c4265e",
-        green: "#00a250",
-        yellow: "#a07d00",
-        blue: "#2f5af3",
-        magenta: "#a550a7",
-        cyan: "#0096ab",
-        white: "#f0f0f0",
-        brightBlack: "#808080",
-        brightRed: "#f44747",
-        brightGreen: "#17b217",
-        brightYellow: "#c4a500",
-        brightBlue: "#6871ff",
-        brightMagenta: "#cf55cf",
-        brightCyan: "#00bfbf",
-        brightWhite: "#ffffff",
-      },
+      theme: TERMINAL_THEMES[themeRef.current],
       allowProposedApi: true,
     });
 
@@ -293,6 +275,10 @@ export default function TerminalPane({ pane, isActive, fontSize, onFocus, onClos
     terminal.options.fontSize = fontSize;
     syncSize();
   }, [fontSize]);
+
+  useEffect(() => {
+    if (terminalRef.current) terminalRef.current.options.theme = TERMINAL_THEMES[theme];
+  }, [theme]);
 
   useEffect(() => {
     if (isActive && terminalRef.current) {

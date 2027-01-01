@@ -18,6 +18,21 @@
   --pane-gap: 6px;
   --radius: 8px;
   --radius-sm: 6px;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #1f1f1f;
+  --bg-secondary: #171717;
+  --bg-hover: #2c2c2c;
+  --border: #3a3836;
+  --text: #dedede;
+  --text-secondary: #a09f9c;
+  --text-placeholder: #73716e;
+  --accent-light: #3d2217;
+  --danger: #f66151;
+  --success-text: #57e389;
+  color-scheme: dark;
 }
 
 * {

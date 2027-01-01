@@ -29,6 +29,7 @@ Built with [Tauri v2](https://tauri.app) (Rust) and React + TypeScript, with [xt
 | `Ctrl+0` | Reset font size |
 | `Ctrl+Shift+=` / `Ctrl+Shift+-` | Larger / smaller interface (top bar, pane headers, bottom bar) |
 | `Ctrl+Shift+0` | Reset interface size |
+| `Ctrl+Shift+L` | Switch between light and dark mode (also the sun/moon button in the top bar) |
 
 Both sizes can also be changed or reset with the buttons in the gear menu.
 
@@ -78,7 +79,7 @@ Settings live in `~/.config/mc-tui/config.json` (your OS's config directory on m
 
 ## Session restore
 
-Open panes, todos, font size, and interface size are saved to `~/.local/share/mc-tui/state.json` whenever they change, so closing, restarting, or a crash brings everything back. Each Claude pane is tied to its own Claude Code session and reopens with `claude --resume`. If you switch sessions inside a pane (`/resume`, `/clear`), the pane follows, and it also comes back in the permission mode it was last in (manual, auto, plan, and so on; bypass mode is never restored automatically). mc-tui learns both through hooks it adds with `--settings`, so your own Claude settings are untouched. Shell panes come back as fresh shells in the same directory; their scrollback isn't kept.
+Open panes, todos, font size, interface size, and light/dark mode are saved to `~/.local/share/mc-tui/state.json` whenever they change, so closing, restarting, or a crash brings everything back. Each Claude pane is tied to its own Claude Code session and reopens with `claude --resume`. If you switch sessions inside a pane (`/resume`, `/clear`), the pane follows, and it also comes back in the permission mode it was last in (manual, auto, plan, and so on; bypass mode is never restored automatically). mc-tui learns both through hooks it adds with `--settings`, so your own Claude settings are untouched. Shell panes come back as fresh shells in the same directory; their scrollback isn't kept.
 
 ## Project layout
 

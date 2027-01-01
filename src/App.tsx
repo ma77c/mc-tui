@@ -14,6 +14,7 @@ import {
   type PaneSessionReport,
   type SavedState,
   type TodoItem,
+  type Theme,
 } from "./types";
 
 const DEFAULT_FONT_SIZE = 13;
@@ -55,6 +56,7 @@ function restore(saved: unknown): SavedState | null {
     todos: Array.isArray(s.todos) ? s.todos : [],
     fontSize: clampFont(typeof s.fontSize === "number" ? s.fontSize : DEFAULT_FONT_SIZE),
     uiScale: clampScale(typeof s.uiScale === "number" ? s.uiScale : 1),
+    theme: s.theme === "dark" || s.theme === "light" ? s.theme : undefined,
     zoomedPaneId: typeof s.zoomedPaneId === "string" ? s.zoomedPaneId : undefined,
   };
 }
@@ -73,6 +75,11 @@ async function notify(title: string, body: string) {
     if (!granted) granted = (await requestPermission()) === "granted";
     if (granted) sendNotification({ title, body });
   } catch { /* notifications unavailable */ }
+}
+
+/** The desktop's light/dark preference, used until the user picks one. */
+function systemTheme(): Theme {
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 function clampFont(size: number) {
@@ -116,6 +123,12 @@ export default function App() {
   const [todos, setTodos] = useState<TodoItem[]>([]);
   const [fontSize, setFontSize] = useState(DEFAULT_FONT_SIZE);
   const [uiScale, setUiScale] = useState(1);
+  const [theme, setTheme] = useState<Theme>(systemTheme);
+  const toggleTheme = useCallback(() => setTheme((t) => (t === "dark" ? "light" : "dark")), []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
 
   const changeFont = useCallback((delta: number | null) => {
     setFontSize((s) => (delta === null ? DEFAULT_FONT_SIZE : clampFont(s + delta)));
@@ -154,6 +167,7 @@ export default function App() {
           setTodos(state.todos);
           setFontSize(state.fontSize);
           setUiScale(state.uiScale ?? 1);
+          if (state.theme) setTheme(state.theme);
           setZoomedPaneId(state.zoomedPaneId ?? "");
         } else {
           const first = makePane("claude", []);
@@ -167,11 +181,11 @@ export default function App() {
   useEffect(() => {
     if (!loaded) return;
     const state: SavedState = {
-      version: 1, panes, activePaneId, sidebarOpen, todos, fontSize, uiScale,
+      version: 1, panes, activePaneId, sidebarOpen, todos, fontSize, uiScale, theme,
       zoomedPaneId: zoomedPaneId || undefined,
     };
     invoke("save_state", { state }).catch((err) => console.error("save_state failed", err));
-  }, [loaded, panes, activePaneId, sidebarOpen, todos, fontSize, uiScale, zoomedPaneId]);
+  }, [loaded, panes, activePaneId, sidebarOpen, todos, fontSize, uiScale, theme, zoomedPaneId]);
 
   const addPane = useCallback((type: PaneKind) => {
     const pane = makePane(type, panesRef.current);
@@ -330,6 +344,10 @@ export default function App() {
           if (activeRef.current) minimizePane(activeRef.current);
           return true;
         }
+        if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "KeyL") {
+          toggleTheme();
+          return true;
+        }
         if (e.ctrlKey && e.shiftKey && !e.altKey && e.code === "Equal") {
           changeScale(0.1);
           return true;
@@ -370,7 +388,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [addPane, removePane, toggleZoom, minimizePane, changeFont, changeScale]);
+  }, [addPane, removePane, toggleZoom, minimizePane, changeFont, changeScale, toggleTheme]);
 
   const shown = visiblePanes(panes, zoomedPaneId);
   const shownIds = new Set(shown.map((p) => p.id));
@@ -387,6 +405,8 @@ export default function App() {
         busyCount={panes.filter((p) => activity[p.id] === "busy").length}
         waitingCount={panes.filter((p) => activity[p.id] === "waiting").length}
         sizes={{ fontSize, defaultFontSize: DEFAULT_FONT_SIZE, uiScale, changeFont, changeScale }}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
       <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
         <Sidebar open={sidebarOpen} todos={todos} onChange={setTodos} />
@@ -422,6 +442,7 @@ export default function App() {
               pane={pane}
               isActive={pane.id === activePaneId}
               fontSize={fontSize}
+              theme={theme}
               onFocus={() => setActivePaneId(pane.id)}
               onClose={() => removePane(pane.id)}
               onSpawned={(cwd) => setPaneCwd(pane.id, cwd)}
