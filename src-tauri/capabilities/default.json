@@ -16,6 +16,7 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "shell:allow-open",
-    "notification:default"
+    "notification:default",
+    "opener:default"
   ]
 }

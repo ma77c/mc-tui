@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { TERMINAL_THEMES } from "../terminalThemes";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -83,6 +85,12 @@ function cleanTitle(raw: string): string | undefined {
   return title && title !== "Claude Code" ? title : undefined;
 }
 
+/** Opens a web link from a terminal in the default browser. */
+function openLink(uri: string) {
+  if (!/^https?:\/\//i.test(uri)) return;
+  openUrl(uri).catch((err) => console.error("openUrl failed", err));
+}
+
 export default function TerminalPane({ pane, isActive, fontSize, theme, onFocus, onClose, onSpawned, onTitle, onSession, onActivity, activity, hidden, zoomed, onZoom, onMinimize }: TerminalPaneProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
@@ -126,6 +134,8 @@ export default function TerminalPane({ pane, isActive, fontSize, theme, onFocus,
       cursorBlink: true,
       cursorStyle: "bar",
       fontSize: fontSizeRef.current,
+      // Links the program marks itself (OSC 8), such as the ones Claude prints.
+      linkHandler: { activate: (_event, uri) => openLink(uri), allowNonHttpProtocols: false },
       fontFamily: "'JetBrains Mono', 'Fira Code', 'Cascadia Code', monospace",
       theme: TERMINAL_THEMES[themeRef.current],
       allowProposedApi: true,
@@ -133,6 +143,8 @@ export default function TerminalPane({ pane, isActive, fontSize, theme, onFocus,
 
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
+    // Plain URLs in the output.
+    terminal.loadAddon(new WebLinksAddon((_event, uri) => openLink(uri)));
     terminal.open(containerRef.current);
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;

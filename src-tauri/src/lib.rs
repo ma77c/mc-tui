@@ -241,6 +241,7 @@ fn save_state(app: AppHandle, state: serde_json::Value) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -286,7 +287,10 @@ mod tests {
         assert_eq!(activity_for("UserPromptSubmit", None), Some("busy"));
         assert_eq!(activity_for("PostToolUse", None), Some("busy"));
         assert_eq!(activity_for("PermissionRequest", None), Some("waiting"));
-        assert_eq!(activity_for("Notification", Some("permission_prompt")), Some("waiting"));
+        assert_eq!(
+            activity_for("Notification", Some("permission_prompt")),
+            Some("waiting")
+        );
         assert_eq!(activity_for("Notification", Some("idle_prompt")), None);
         assert_eq!(activity_for("Stop", None), Some("idle"));
     }
